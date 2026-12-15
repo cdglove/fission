@@ -1,0 +1,7 @@
+#!/bin/sh
+# Starts @FISSIONDAEMON_SERVICE_NAME@, stopping it first if it's running.
+set -eu
+[ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
+
+echo "Restarting @FISSIONDAEMON_SERVICE_NAME@"
+systemctl restart "@FISSIONDAEMON_SYSTEMD_UNIT@"

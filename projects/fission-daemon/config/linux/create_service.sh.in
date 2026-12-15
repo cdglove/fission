@@ -1,0 +1,28 @@
+#!/bin/sh
+# Installs @FISSIONDAEMON_SERVICE_NAME@ as a systemd service and starts it.
+set -eu
+[ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
+
+unit="@FISSIONDAEMON_SYSTEMD_UNIT@"
+script_dir=$(cd "$(dirname "$0")" && pwd)
+daemon="$(dirname "$script_dir")/fission-daemon"
+
+if [ "$(stat -c %u "$daemon")" -ne 0 ]; then
+  echo "Warning: $daemon isn't owned by root, so its owner could replace" \
+       "what runs as root."
+fi
+
+echo "Stopping @FISSIONDAEMON_SERVICE_NAME@"
+systemctl disable --now "$unit" 2>/dev/null || true
+
+echo "Creating @FISSIONDAEMON_SERVICE_NAME@"
+# Escaped for systemd's quoting and specifiers, then for sed.
+escaped=$(printf '%s\n' "$daemon" |
+  sed -e 's/[\\"]/\\&/g' -e 's/%/%%/g' -e 's/[\\|&]/\\&/g')
+sed "s|__FISSION_DAEMON_PATH__|$escaped|" "$script_dir/$unit" \
+  > "/etc/systemd/system/$unit"
+chmod 644 "/etc/systemd/system/$unit"
+systemctl daemon-reload
+
+echo "Starting @FISSIONDAEMON_SERVICE_NAME@"
+systemctl enable --now "$unit"

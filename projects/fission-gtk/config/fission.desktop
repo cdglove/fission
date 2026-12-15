@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Fission
+Comment=Finds files and folders by name, instantly
+Exec=fission
+Icon=fission
+Categories=Utility;FileTools;
+StartupWMClass=com.cdglove.fission

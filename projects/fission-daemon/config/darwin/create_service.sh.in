@@ -1,0 +1,35 @@
+#!/bin/sh
+# Installs @FISSIONDAEMON_SERVICE_NAME@ as a launchd daemon and starts it.
+set -eu
+[ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
+
+label="@FISSIONDAEMON_LAUNCHD_LABEL@"
+plist="/Library/LaunchDaemons/$label.plist"
+script_dir=$(cd "$(dirname "$0")" && pwd)
+daemon="$(dirname "$script_dir")/fission-daemon"
+
+if [ "$(stat -f %u "$daemon")" -ne 0 ]; then
+  echo "Warning: $daemon isn't owned by root, so its owner could replace" \
+       "what runs as root."
+fi
+
+echo "Stopping @FISSIONDAEMON_SERVICE_NAME@"
+launchctl bootout "system/$label" 2>/dev/null || true
+# bootout returns before the daemon is unloaded. Waits up to 5 s.
+i=0
+while [ $i -lt 50 ] && launchctl print "system/$label" >/dev/null 2>&1; do
+  sleep 0.1
+  i=$((i + 1))
+done
+
+echo "Creating @FISSIONDAEMON_SERVICE_NAME@"
+mkdir -p /Library/Logs/Fission
+# Escaped for XML, then for sed.
+escaped=$(printf '%s\n' "$daemon" |
+  sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/[\\|&]/\\&/g')
+sed "s|__FISSION_DAEMON_PATH__|$escaped|" "$script_dir/$label.plist" > "$plist"
+chown root:wheel "$plist"
+chmod 644 "$plist"
+
+echo "Starting @FISSIONDAEMON_SERVICE_NAME@"
+launchctl bootstrap system "$plist"

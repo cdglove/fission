@@ -1,0 +1,12 @@
+[Unit]
+Description=@FISSIONDAEMON_SERVICE_NAME@
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart="__FISSION_DAEMON_PATH__"
+# Restarted if it crashes, but not if it exits normally.
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
