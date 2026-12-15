@@ -1,0 +1,11 @@
+[
+  { "include": ["<__ostream/basic_ostream.h>", "private", "<ostream>", "public"] },
+  { "include": ["<__utility/move.h>", "private", "<utility>", "public"] },
+  { "include": ["<__new/placement_new_delete.h>", "private", "<new>", "public"] },
+  { "include": ["<__algorithm/move.h>", "private", "<algorithm>", "public"] },
+  { "include": ["<__iterator/reverse_iterator.h>", "private", "<iterator>", "public"] },
+  { "include": ["<__compare/ordering.h>", "private", "<compare>", "public"] },
+  { "include": ["<__chrono/time_point.h>", "private", "<chrono>", "public"] },
+  { "include": ["<__type_traits/remove_reference.h>", "private", "<type_traits>", "public"] },
+  { "include": ["<__vector/comparison.h>", "private", "<compare>", "public"] }
+]

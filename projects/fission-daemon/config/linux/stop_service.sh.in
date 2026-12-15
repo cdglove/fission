@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stops @FISSIONDAEMON_SERVICE_NAME@ until it's restarted or the system starts.
+set -eu
+[ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
+
+echo "Stopping @FISSIONDAEMON_SERVICE_NAME@"
+systemctl stop "@FISSIONDAEMON_SYSTEMD_UNIT@"

@@ -1,0 +1,129 @@
+name: Release
+
+# Builds the native application and the daemon on each platform, and attaches an
+# archive per platform to a GitHub release. Push a tag such as v0.1.0 to publish
+# a release. Run it by hand to get the archives as workflow artefacts without
+# publishing anything.
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Package for ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: linux
+            cache_tool: ccache
+            archive: fission-linux.tar.gz
+          - os: macos-latest
+            name: macos
+            cache_tool: ccache
+            archive: fission-macos.tar.gz
+          - os: windows-latest
+            name: windows
+            cache_tool: sccache
+            archive: fission-windows.zip
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC command line tools
+        if: matrix.os == 'windows-latest'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          variant: ${{ matrix.cache_tool }}
+          key: release-${{ matrix.os }}
+          max-size: 2G
+
+      - name: Install Dependencies
+        run: |
+          if ($IsLinux) {
+            sudo apt-get update
+            sudo apt-get install -y libgtk-4-dev
+          } elseif ($IsWindows) {
+            choco install nasm
+          }
+
+      # The wxWidgets application is left out of releases. This also means
+      # wxWidgets isn't downloaded or built.
+      - name: Configure CMake
+        run: >
+          cmake -B build -S .
+          -G Ninja
+          -DOPENSSL_NO_ASM=ON
+          -DFISSION_BUILD_WX=OFF
+          ${{ runner.os == 'Windows' && '-DFISSION_DISABLE_SANITIZERS=ON' || '' }}
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=${{ matrix.cache_tool }}
+          -DCMAKE_CXX_COMPILER_LAUNCHER=${{ matrix.cache_tool }}
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        working-directory: build
+        env:
+          BOOST_TEST_RUN_FILTERS: '!@long'
+        run: |
+          if ($IsWindows) {
+            $dllPaths = Get-ChildItem -Path . -Filter "*.dll" -Recurse | Select-Object -ExpandProperty DirectoryName -Unique
+            foreach ($p in $dllPaths) { $env:PATH = "$p;$env:PATH" }
+          }
+          ctest --output-on-failure --parallel 4
+
+      # The install prefix is _install/ in the source directory.
+      - name: Install
+        run: cmake --install build
+
+      - name: Package
+        run: |
+          if ($IsWindows) {
+            Compress-Archive -Path _install/* -DestinationPath "${{ matrix.archive }}"
+          } else {
+            tar -czf "${{ matrix.archive }}" -C _install .
+          }
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          retention-days: 7
+          path: ${{ matrix.archive }}
+
+  publish:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download archives
+        uses: actions/download-artifact@v4
+        with:
+          path: archives
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "${{ github.ref_name }}"
+          --repo "${{ github.repository }}"
+          --title "${{ github.ref_name }}"
+          --generate-notes
+          archives/*

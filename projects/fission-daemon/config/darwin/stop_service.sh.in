@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stops @FISSIONDAEMON_SERVICE_NAME@ until it's restarted or the system starts.
+set -eu
+[ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
+
+label="@FISSIONDAEMON_LAUNCHD_LABEL@"
+
+# Unloaded rather than killed, which launchd would restart it after.
+echo "Stopping @FISSIONDAEMON_SERVICE_NAME@"
+launchctl bootout "system/$label"

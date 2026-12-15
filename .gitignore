@@ -1,0 +1,6 @@
+# Specify filepatterns you want git to ignore.
+_install/
+_target/
+**/.DS_Store
+.vscode
+.cache

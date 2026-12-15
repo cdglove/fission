@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stops @FISSIONDAEMON_SERVICE_NAME@ and removes it from launchd.
+set -eu
+[ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
+
+label="@FISSIONDAEMON_LAUNCHD_LABEL@"
+
+echo "Stopping @FISSIONDAEMON_SERVICE_NAME@"
+launchctl bootout "system/$label" 2>/dev/null || true
+echo "Deleting @FISSIONDAEMON_SERVICE_NAME@"
+rm -f "/Library/LaunchDaemons/$label.plist"
