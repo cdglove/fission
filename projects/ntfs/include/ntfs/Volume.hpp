@@ -17,7 +17,6 @@
 
 #include "ntfs/Config.hpp" // IWYU pragma: associated
 
-#include <boost/winapi/basic_types.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,6 +25,8 @@ namespace ntfs {
 
 class Volume {
  public:
+  using NativeHandle = void*;
+
   Volume() = default;
   Volume(std::wstring volume);
   Volume(Volume const&) = delete;
@@ -42,7 +43,7 @@ class Volume {
     return handle() != nullptr;
   }
 
-  boost::winapi::HANDLE_ handle() const {
+  NativeHandle handle() const {
     return drive_;
   }
 
@@ -51,7 +52,7 @@ class Volume {
   }
 
  private:
-  boost::winapi::HANDLE_ drive_ = nullptr;
+  NativeHandle drive_ = nullptr;
   std::wstring volume_;
 };
 

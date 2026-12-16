@@ -21,9 +21,6 @@
 #include <array>
 #include <boost/core/exchange.hpp>
 #include <boost/nowide/convert.hpp>
-#include <boost/winapi/access_rights.hpp>
-#include <boost/winapi/file_management.hpp>
-#include <boost/winapi/handles.hpp>
 #include <cwchar>
 #include <cwctype>
 #include <optional>
@@ -58,23 +55,22 @@ Volume& Volume::operator=(Volume&& other) noexcept {
 void Volume::open(std::wstring volume) {
   close();
   volume_ = std::move(volume);
-  drive_ = boost::winapi::CreateFileW(
+  drive_ = ::CreateFileW(
       volume_.c_str(),
-      boost::winapi::GENERIC_READ_,
-      boost::winapi::FILE_SHARE_READ_ | boost::winapi::FILE_SHARE_WRITE_ |
-          boost::winapi::FILE_SHARE_DELETE_,
+      GENERIC_READ,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
       nullptr,
-      boost::winapi::OPEN_EXISTING_,
-      boost::winapi::FILE_FLAG_NO_BUFFERING_,
+      OPEN_EXISTING,
+      FILE_FLAG_NO_BUFFERING,
       nullptr);
-  if(drive_ == boost::winapi::INVALID_HANDLE_VALUE_) {
+  if(drive_ == INVALID_HANDLE_VALUE) {
     drive_ = nullptr;
   }
 }
 
 void Volume::close() {
   if(drive_) {
-    boost::winapi::CloseHandle(drive_);
+    ::CloseHandle(drive_);
     drive_ = nullptr;
   }
 }

@@ -50,7 +50,6 @@ target_link_libraries(
          Boost::nowide
          Boost::config
          Boost::unordered
-         Boost::winapi
          daily::utility)
 
 add_executable(copy-mft)

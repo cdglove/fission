@@ -11,16 +11,17 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+#define NOMINMAX            1
+#define WIN32_LEAN_AND_MEAN 1
+
 #include "ntfs/MftParser.hpp"
+
+#include <windows.h>
 
 #include <algorithm>
 #include <boost/assert.hpp>
 #include <boost/nowide/convert.hpp>
 #include <boost/throw_exception.hpp>
-#include <boost/winapi/basic_types.hpp>
-#include <boost/winapi/config.hpp>
-#include <boost/winapi/file_management.hpp>
-#include <boost/winapi/handles.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -33,18 +34,6 @@
 
 #include "daily/utility/EnumMaskOperations.hpp"
 #include "ntfs/Config.hpp"
-
-extern "C" {
-BOOST_WINAPI_IMPORT boost::winapi::BOOL_ BOOST_WINAPI_WINAPI_CC SetFilePointerEx(
-    boost::winapi::HANDLE_ hFile,
-    boost::winapi::LARGE_INTEGER_ liDistanceToMove,
-    boost::winapi::PLARGE_INTEGER_ lpNewFilePointer,
-    boost::winapi::DWORD_ dwMoveMethod);
-}
-
-namespace boost::winapi {
-using ::SetFilePointerEx;
-} // namespace boost::winapi
 
 namespace ntfs {
 
@@ -216,15 +205,13 @@ struct MftFilenameAttribute {
   std::uint32_t AlignmentOrReserved;
   std::uint8_t NameLength;
   NameSpace Namespace;
-  boost::winapi::WCHAR_ Name[1];
+  WCHAR Name[1];
 };
 
 #pragma pack(pop)
 
 namespace {
 
-using DWORD = boost::winapi::DWORD_;
-constexpr DWORD FILE_BEGIN = boost::winapi::FILE_BEGIN_;
 constexpr std::uint32_t kFileRecordMagic = 0x454C4946u; // "FILE" LE
 constexpr std::uint64_t kMftRecordIndexMask = 0x0000ffffffffffffULL;
 // Win32 IsReparseTagNameSurrogate(tag): symlinks, junctions, mount points.
@@ -274,7 +261,7 @@ MftFilenameAttribute const* to_filename(NtfsResidentAttributeHeader const* res) 
   auto const* fn = offset_cast<MftFilenameAttribute>(res, res->ValueOffset);
   std::size_t const needed = offsetof(MftFilenameAttribute, Name) +
                              static_cast<std::size_t>(fn->NameLength) *
-                                 sizeof(boost::winapi::WCHAR_);
+                                 sizeof(WCHAR);
   if(res->ValueLength < needed) {
     return nullptr;
   }
@@ -419,7 +406,7 @@ std::vector<MftRecord> MftParser::read_all() const {
 void MftParser::load_boot_sector() {
   BootBlock boot_sector{};
   DWORD read_size = 0;
-  if(!boost::winapi::ReadFile(
+  if(!::ReadFile(
          volume_.handle(),
          &boot_sector,
          sizeof(boot_sector),
@@ -448,12 +435,12 @@ void MftParser::load_boot_sector() {
 }
 
 void MftParser::load_mft() {
-  boost::winapi::LARGE_INTEGER_ offset;
-  offset.QuadPart = static_cast<boost::winapi::LONGLONG_>(mft_location_);
-  boost::winapi::SetFilePointerEx(volume_.handle(), offset, nullptr, FILE_BEGIN);
+  LARGE_INTEGER offset;
+  offset.QuadPart = static_cast<LONGLONG>(mft_location_);
+  ::SetFilePointerEx(volume_.handle(), offset, nullptr, FILE_BEGIN);
   mft_buffer_.resize(bytes_per_cluster_);
   DWORD read_size = 0;
-  if(!boost::winapi::ReadFile(
+  if(!::ReadFile(
          volume_.handle(),
          mft_buffer_.data(),
          bytes_per_cluster_,
@@ -837,10 +824,10 @@ MftReader::DataRunReader::DataRunReader(MftParser const& parser)
 }
 
 void MftReader::DataRunReader::begin(DataRun const& run, MftRecordId start_record_id) {
-  boost::winapi::LARGE_INTEGER_ offset;
-  offset.QuadPart = static_cast<boost::winapi::LONGLONG_>(
+  LARGE_INTEGER offset;
+  offset.QuadPart = static_cast<LONGLONG>(
       run.logical_cluster() * parser_->bytes_per_cluster_);
-  boost::winapi::SetFilePointerEx(parser_->volume_.handle(), offset, nullptr, FILE_BEGIN);
+  ::SetFilePointerEx(parser_->volume_.handle(), offset, nullptr, FILE_BEGIN);
 
   constexpr std::uint32_t kClustersPerRead = 1024;
   bytes_per_read_ = kClustersPerRead * parser_->bytes_per_cluster_;
@@ -888,7 +875,7 @@ void MftReader::DataRunReader::next_buffer() {
   auto const read_size = std::min<std::uint64_t>(bytes_per_read_, run_bytes_remaining_);
   buffer_.resize(static_cast<std::size_t>(read_size));
   DWORD bytes_read = 0;
-  if(!boost::winapi::ReadFile(
+  if(!::ReadFile(
          parser_->volume_.handle(),
          buffer_.data(),
          static_cast<DWORD>(buffer_.size()),

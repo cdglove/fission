@@ -23,7 +23,6 @@
 #include <boost/assert.hpp>
 #include <boost/nowide/convert.hpp>
 #include <boost/throw_exception.hpp>
-#include <boost/winapi/basic_types.hpp>
 #include <cstddef>
 #include <memory>
 #include <stdexcept>
