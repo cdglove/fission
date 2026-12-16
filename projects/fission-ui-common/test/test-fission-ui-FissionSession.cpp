@@ -653,7 +653,7 @@ BOOST_FIXTURE_TEST_CASE(sort_failure_shows_error_once, SessionFixture) {
   session.SortBy(fsdb::RecordAttribute::Size);
   fail(op.make_view);
   BOOST_REQUIRE(provider.errors.size() == 1u);
-  BOOST_TEST(provider.errors[0].find("Failed to search") != std::string::npos);
+  BOOST_TEST(provider.errors[0].contains("Failed to search"));
   BOOST_TEST(session.GetSortColumn() == fsdb::RecordAttribute::Path);
 
   // Not tried again until something asks for a different view.
@@ -766,9 +766,7 @@ BOOST_FIXTURE_TEST_CASE(invalid_regex_shows_status_and_keeps_view, SessionFixtur
   BOOST_TEST(op.total_requests() == 0u);
   BOOST_TEST(provider.errors.empty());
   BOOST_REQUIRE(!provider.statuses.empty());
-  BOOST_TEST(
-      provider.statuses.back().find("Invalid regular expression") !=
-      std::string::npos);
+  BOOST_TEST(provider.statuses.back().contains("Invalid regular expression"));
   BOOST_TEST(view_paths() == path_ordinal_paths());
 
   // Back to the search shown, which clears the status without building.
@@ -1098,7 +1096,7 @@ BOOST_FIXTURE_TEST_CASE(search_failure_shows_error_once, SessionFixture) {
   session.SetSearchTerm("x");
   fail(op.refine_view);
   BOOST_REQUIRE(provider.errors.size() == 1u);
-  BOOST_TEST(provider.errors[0].find("Failed to search") != std::string::npos);
+  BOOST_TEST(provider.errors[0].contains("Failed to search"));
 
   // Not tried again.
   session.SetSearchTerm("x");

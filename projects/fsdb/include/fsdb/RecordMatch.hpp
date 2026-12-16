@@ -65,7 +65,7 @@ class MatchName {
   }
 
   bool matches_name(StringView name) const {
-    return name.find(term_) != StringView::npos;
+    return name.contains(term_);
   }
 
  private:

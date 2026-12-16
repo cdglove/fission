@@ -41,7 +41,7 @@ set(SOURCES
 
 add_executable(fission ${SOURCES} ${HEADERS})
 
-target_compile_features(fission PUBLIC cxx_std_20)
+target_compile_features(fission PUBLIC cxx_std_23)
 
 target_link_libraries(
   fission

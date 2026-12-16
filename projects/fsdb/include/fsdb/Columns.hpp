@@ -110,17 +110,17 @@ class Columns {
     // A reference into kAttributes, which lives as long as the program, so
     // that the iterator is bidirectional to pre-C++20 algorithms too, which
     // require a reference.
-    constexpr RecordAttribute const& operator*() const {
+    constexpr RecordAttribute const& operator*() const { // NOLINT(bugprone-derived-method-shadowing-base-method)
       return kAttributes[index_];
     }
-    constexpr iterator& operator++() {
+    constexpr iterator& operator++() { // NOLINT(bugprone-derived-method-shadowing-base-method)
       do {
         ++index_;
       } while(index_ < kAttributes.size() && !present());
       return *this;
     }
     // There has to be a column before this one.
-    constexpr iterator& operator--() {
+    constexpr iterator& operator--() { // NOLINT(bugprone-derived-method-shadowing-base-method)
       do {
         --index_;
       } while(!present());

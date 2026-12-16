@@ -33,12 +33,24 @@ struct ColumnInfo {
 };
 
 constexpr std::array kColumnInfos = {
-    ColumnInfo{fsdb::RecordAttribute::Name, "Name", "Name"},
-    ColumnInfo{fsdb::RecordAttribute::Path, "Path", "Path"},
-    ColumnInfo{fsdb::RecordAttribute::Size, "Size", "Size"},
-    ColumnInfo{fsdb::RecordAttribute::ModifiedDate, "Date modified", "Modified"},
-    ColumnInfo{fsdb::RecordAttribute::CreatedDate, "Date created", "Created"},
-    ColumnInfo{fsdb::RecordAttribute::AccessedDate, "Date accessed", "Accessed"},
+    ColumnInfo{.attribute = fsdb::RecordAttribute::Name,
+               .title = "Name",
+               .key = "Name"},
+    ColumnInfo{.attribute = fsdb::RecordAttribute::Path,
+               .title = "Path",
+               .key = "Path"},
+    ColumnInfo{.attribute = fsdb::RecordAttribute::Size,
+               .title = "Size",
+               .key = "Size"},
+    ColumnInfo{.attribute = fsdb::RecordAttribute::ModifiedDate,
+               .title = "Date modified",
+               .key = "Modified"},
+    ColumnInfo{.attribute = fsdb::RecordAttribute::CreatedDate,
+               .title = "Date created",
+               .key = "Created"},
+    ColumnInfo{.attribute = fsdb::RecordAttribute::AccessedDate,
+               .title = "Date accessed",
+               .key = "Accessed"},
 };
 
 } // namespace

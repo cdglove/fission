@@ -239,7 +239,7 @@ wxWindow* OptionsDialog::CreateViewPage(wxWindow* parent) {
   });
 
   auto* size_label = new wxStaticText(page, wxID_ANY, _("Show sizes:"));
-  wxString const size_choices[] = {
+  std::array<wxString, 2> const size_choices = {
       _("In KiB, so that they line up"),
       _("In KiB, MiB or GiB, whichever fits"),
   };
@@ -248,8 +248,8 @@ wxWindow* OptionsDialog::CreateViewPage(wxWindow* parent) {
       wxID_ANY,
       wxDefaultPosition,
       wxDefaultSize,
-      static_cast<int>(std::size(size_choices)),
-      size_choices);
+      static_cast<int>(size_choices.size()),
+      size_choices.data());
   size_scale_->SetSelection(static_cast<int>(ByteSizeScale::Kibibytes));
   auto* size_row = new wxBoxSizer(wxHORIZONTAL);
   size_row->Add(size_label, wxSizerFlags().CenterVertical());
@@ -268,9 +268,9 @@ wxWindow* OptionsDialog::CreateViewPage(wxWindow* parent) {
 OptionsDialog::~OptionsDialog() = default;
 
 wxString OptionsDialog::Title() {
-#if defined(__WXOSX__)
+#ifdef __WXOSX__
   return _("Settings");
-#elif defined(__WXGTK__)
+#elifdef __WXGTK__
   return _("Preferences");
 #else
   return _("Options");
@@ -322,7 +322,7 @@ void OptionsDialog::PopulateVolumesCtrl() {
   // Grouped by kind, in the order of VolumeKind, so internal volumes come
   // first. Each item's data is its volume's index in known_volumes_.
   std::vector<std::size_t> order(known_volumes_.size());
-  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::ranges::iota(order, std::size_t{0});
   std::ranges::stable_sort(order, {}, [this](std::size_t i) {
     return util::to_underlying(known_volumes_[i].kind());
   });

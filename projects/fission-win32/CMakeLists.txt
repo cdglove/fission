@@ -45,7 +45,7 @@ set(SOURCES
 
 add_executable(fission WIN32 ${SOURCES} ${HEADERS})
 
-target_compile_features(fission PUBLIC cxx_std_20)
+target_compile_features(fission PUBLIC cxx_std_23)
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
    AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")

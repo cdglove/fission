@@ -135,7 +135,7 @@ class PathView {
   static constexpr char separator = detail::path_separator;
 
   static constexpr bool is_separator(char c) noexcept {
-    return separators.find(c) != std::string_view::npos;
+    return separators.contains(c);
   }
 
   using value_type = char;

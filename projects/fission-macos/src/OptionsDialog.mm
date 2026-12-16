@@ -350,7 +350,7 @@ class OptionsDialog::Impl {
     NSView* page = [[NSView alloc] init];
 
     volume_check_target_ = actions_.Make([this](id sender) {
-      NSButton* box = static_cast<NSButton*>(sender);
+      auto* box = static_cast<NSButton*>(sender);
       NSInteger const row = box.tag;
       if (row >= 0 && static_cast<std::size_t>(row) < volume_order_.size()) {
         std::size_t const idx = volume_order_[static_cast<std::size_t>(row)];
@@ -599,7 +599,7 @@ class OptionsDialog::Impl {
         buttonWithTitle:@"Reset Columns"
                  target:actions_.Make([this](id sender) {
                    reset_columns_ = true;
-                   NSButton* btn = static_cast<NSButton*>(sender);
+                   auto* btn = static_cast<NSButton*>(sender);
                    btn.title = @"Columns Will Be Reset";
                    btn.enabled = NO;
                  })

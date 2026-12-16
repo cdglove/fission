@@ -18,7 +18,6 @@
 #include "TestPrinters.hpp"
 #include "fission/ui/RecordListColumns.hpp"
 
-using fission::ui::RecordListColumn;
 using fission::ui::RecordListLayout;
 using fsdb::RecordAttribute;
 

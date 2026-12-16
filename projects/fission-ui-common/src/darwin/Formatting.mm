@@ -63,7 +63,10 @@ std::string FormatCount(std::uint64_t n) {
   return s ? std::string(s.UTF8String) : std::string();
 }
 
-std::string FormatFractionPlatform(double value, int precision) {
+// Declared in Formatting.cpp.
+std::string FormatFractionPlatform( // NOLINT(misc-use-internal-linkage)
+    double value,
+    int precision) {
   NSString* s = [FractionFormatter(precision) stringFromNumber:@(value)];
   return s ? std::string(s.UTF8String) : std::string();
 }

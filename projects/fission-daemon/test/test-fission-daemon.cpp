@@ -73,9 +73,9 @@ BOOST_TEST_GLOBAL_FIXTURE(QuietLogging);
 // access) have a change history reader. Elsewhere, or under Wine without a USN
 // journal, the daemon reports no changes and databases are updated by scanning.
 bool has_change_history() {
-#if defined(__APPLE__)
+#ifdef __APPLE__
   return true;
-#elif defined(_WIN32)
+#elifdef _WIN32
   static bool const available =
       !fission_daemon::FsChangeReader()
            .history_ids({boost::filesystem::temp_directory_path().string()})

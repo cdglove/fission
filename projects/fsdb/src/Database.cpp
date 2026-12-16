@@ -489,7 +489,7 @@ Record Database::find_record(PathView path) const {
   // C:/, so a native path's root has to be converted to match.
   std::string generic;
   if(Path::preferred_separator != Path::separator &&
-     path.string_view().find(Path::preferred_separator) != StringView::npos) {
+     path.string_view().contains(Path::preferred_separator)) {
     generic = path.generic_string();
     path = generic;
   }

@@ -182,10 +182,10 @@ bool reference_matches(Database const& db, ViewFilter const& filter, Record rec)
       text = fold(text);
       term = fold(term);
     }
-    return text.find(term) != std::string::npos;
+    return text.contains(term);
   };
   auto const term_matches = [&](std::string term, bool regex) {
-    bool const on_path = regex ? term.find('/') != std::string::npos
+    bool const on_path = regex ? term.contains('/')
                                : term.find_first_of(fsdb::PathView::separators) !=
                                      std::string::npos;
     if(on_path) {

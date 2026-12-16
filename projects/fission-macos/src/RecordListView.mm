@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -275,7 +276,7 @@ class RecordListView::Impl {
     fission::ui::RecordListLayout result = layout_;
     for (NSTableColumn* col in table_view_.tableColumns) {
       if (auto const attr = AttributeFromIdentifier(col.identifier)) {
-        result.set_width(*attr, static_cast<int>(col.width + 0.5));
+        result.set_width(*attr, static_cast<int>(std::lround(col.width)));
       }
     }
     return result;

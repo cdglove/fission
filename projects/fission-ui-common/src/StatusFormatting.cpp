@@ -14,6 +14,7 @@
 #include "fission/ui/StatusFormatting.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <numeric>
 
@@ -24,17 +25,17 @@
 namespace fission::ui {
 
 std::string FormatSearchOptions(DatabaseOperator::FilterOptions const& options) {
-  char buf[32] = {};
+  std::array<char, 32> buf = {};
   std::snprintf(
-      buf,
-      sizeof(buf),
+      buf.data(),
+      buf.size(),
       "[%c %c %c %c %c]",
       options.files ? 'F' : '-',
       options.directories ? 'D' : '-',
       options.paths ? 'P' : '-',
       options.case_sensitive ? 'C' : '-',
       options.regex ? 'R' : '-');
-  return buf;
+  return buf.data();
 }
 
 std::string FormatObjectCount(std::size_t filtered_count, std::size_t total_count) {
@@ -62,9 +63,9 @@ std::string FormatSearchDuration(std::optional<std::chrono::microseconds> durati
     return {};
   }
   double const seconds = std::chrono::duration<double>(*duration).count();
-  char buf[32] = {};
-  std::snprintf(buf, sizeof(buf), "%.3fs", seconds);
-  return buf;
+  std::array<char, 32> buf = {};
+  std::snprintf(buf.data(), buf.size(), "%.3fs", seconds);
+  return buf.data();
 }
 
 MemoryStatusText FormatMemoryStatus(std::optional<std::uint64_t> total_bytes) {
@@ -83,7 +84,7 @@ MemoryStatusText FormatMemoryStatus(std::optional<std::uint64_t> total_bytes) {
   for(MemoryCategory category : kMemoryCategories) {
     std::uint64_t const bytes = category_bytes(category);
     tracked += bytes;
-    result.tooltip += "\n";
+    result.tooltip += '\n';
     result.tooltip += memory_category_name(category);
     result.tooltip += ": " + FormatByteSize(bytes);
   }
@@ -112,7 +113,7 @@ std::string FormatIndexMemoryEstimate(
             FormatCount(directories) + " folders.";
   }
   else {
-    text += ".";
+    text += '.';
   }
   return text;
 }
@@ -133,7 +134,7 @@ char const* VolumeKindLabel(VolumeKind kind) {
 
 std::vector<std::size_t> OrderVolumesByKind(std::span<VolumeInformation const> volumes) {
   std::vector<std::size_t> order(volumes.size());
-  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::ranges::iota(order, std::size_t{0});
   std::ranges::stable_sort(order, {}, [&](std::size_t i) {
     return util::to_underlying(volumes[i].kind());
   });

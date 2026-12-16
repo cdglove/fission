@@ -33,6 +33,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <system_error>
 #include <ctime>
 #include <exception>
 #include <iterator>
@@ -195,7 +196,11 @@ void decode_entries(char const* buffer, int count, attrlist const& attrs, Batch&
     if(returned.commonattr & ATTR_CMN_ERROR) {
       if(auto error = read_attribute<std::uint32_t>(at); error != 0) {
         LOG(INFO) << "Failed to read an entry of " << batch.parent_path << " ("
-                  << std::strerror(static_cast<int>(error)) << ")";
+                  << std::error_code(
+                         static_cast<int>(error),
+                         std::generic_category())
+                         .message()
+                  << ")";
         continue;
       }
     }
@@ -310,7 +315,8 @@ class ScanState {
       int const fd = ::open(listing.path.c_str(), flags);
       if(fd < 0) {
         LOG(INFO) << "Failed to open " << listing.path << " ("
-                  << std::strerror(errno) << ")";
+                  << std::error_code(errno, std::generic_category()).message()
+                  << ")";
         return;
       }
       struct Closer {
@@ -327,7 +333,8 @@ class ScanState {
             ::getattrlistbulk(fd, &attributes, buffer.data(), buffer.size(), 0);
         if(count < 0) {
           LOG(INFO) << "Failed to list " << listing.path << " ("
-                    << std::strerror(errno) << ")";
+                    << std::error_code(errno, std::generic_category()).message()
+                    << ")";
           break;
         }
         if(count == 0) {

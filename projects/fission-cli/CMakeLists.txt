@@ -20,7 +20,7 @@ find_package(Boost REQUIRED timer)
 
 add_executable(fission-cmd)
 target_sources(fission-cmd PRIVATE main.cpp)
-target_compile_features(fission-cmd PUBLIC cxx_std_20)
+target_compile_features(fission-cmd PUBLIC cxx_std_23)
 
 target_link_libraries(
   fission-cmd

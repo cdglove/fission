@@ -15,7 +15,8 @@ cmake_minimum_required(VERSION 3.28)
 project(fission CXX)
 
 set(CMAKE_INSTALL_PREFIX "${CMAKE_SOURCE_DIR}/_install")
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_OBJCXX_STANDARD 23)
 # Nothing here uses C++20 modules. Without this, CMake runs a dependency scan
 # before compiling each file of targets that require CMake 3.28 policies, such
 # as wxWidgets, and the scans can't be cached.
@@ -40,6 +41,10 @@ add_compile_definitions(
   BOOST_TEST_TOOLS_DEBUGGABLE
   BOOST_THREAD_VERSION=5
   BOOST_SCOPE_EXIT_CONFIG_USE_LAMBDAS # BOOST_SCOPE_EXIT bodies are lambdas
+  # Boost.STLInterfaces switches inline namespace from v2 (CRTP) to v3 (deduced
+  # this) in C++23, which changes the template parameter list used by fsdb and
+  # daily.
+  BOOST_STL_INTERFACES_DISABLE_DEDUCED_THIS
   $<$<CONFIG:Debug>:BOOST_ENABLE_ASSERT_HANDLER> # Enabled asserts in debug
                                                  # builds
   $<$<CONFIG:RelWithDebInfo>:BOOST_ENABLE_ASSERT_HANDLER> # Enabled asserts in

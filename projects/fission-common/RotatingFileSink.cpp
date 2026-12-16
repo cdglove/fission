@@ -233,7 +233,7 @@ boost::filesystem::path env_path(char const* name) {
   std::wstring wide_name(name, name + std::char_traits<char>::length(name));
   wchar_t const* value = _wgetenv(wide_name.c_str());
 #else
-  char const* value = std::getenv(name);
+  char const* value = std::getenv(name); // NOLINT(concurrency-mt-unsafe)
 #endif
   if(!value || !*value) {
     return {};
@@ -247,7 +247,7 @@ boost::filesystem::path DefaultLogDirectory(std::string_view app_name) {
 #ifdef _WIN32
   auto base = env_path("LOCALAPPDATA");
   return base.empty() ? base : base / app / "Logs";
-#elif defined(__APPLE__)
+#elifdef __APPLE__
   auto const home = env_path("HOME");
   return home.empty() ? home : home / "Library" / "Logs" / app;
 #else
@@ -265,7 +265,7 @@ boost::filesystem::path DefaultSystemLogDirectory(std::string_view app_name) {
 #ifdef _WIN32
   auto base = env_path("ProgramData");
   return base.empty() ? base : base / app / "Logs";
-#elif defined(__APPLE__)
+#elifdef __APPLE__
   return boost::filesystem::path("/Library/Logs") / app;
 #else
   return boost::filesystem::path("/var/log") / app;

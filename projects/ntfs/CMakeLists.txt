@@ -41,7 +41,7 @@ target_sources(ntfs
 
 target_include_directories(ntfs PRIVATE src)
 
-target_compile_features(ntfs PUBLIC cxx_std_20)
+target_compile_features(ntfs PUBLIC cxx_std_23)
 
 target_link_libraries(
   ntfs
@@ -55,7 +55,7 @@ target_link_libraries(
 
 add_executable(copy-mft)
 target_sources(copy-mft PRIVATE src/CopyMft.cpp)
-target_compile_features(copy-mft PUBLIC cxx_std_20)
+target_compile_features(copy-mft PUBLIC cxx_std_23)
 target_link_libraries(copy-mft PRIVATE ntfs fission_boost_assert_handler)
 
 include(CTest)

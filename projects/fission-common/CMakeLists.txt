@@ -21,7 +21,7 @@ find_package(absl REQUIRED)
 
 add_library(fission_boost_assert_handler STATIC)
 target_sources(fission_boost_assert_handler PRIVATE BoostAssertHandler.cpp)
-target_compile_features(fission_boost_assert_handler PUBLIC cxx_std_20)
+target_compile_features(fission_boost_assert_handler PUBLIC cxx_std_23)
 
 target_link_libraries(fission_boost_assert_handler PRIVATE Boost::assert
                                                            absl::log)
@@ -36,7 +36,7 @@ target_sources(fission_logging
     BASE_DIRS include
     FILES include/fission/logging/RotatingFileSink.hpp
 )
-target_compile_features(fission_logging PUBLIC cxx_std_20)
+target_compile_features(fission_logging PUBLIC cxx_std_23)
 target_link_libraries(
   fission_logging
   PUBLIC Boost::filesystem

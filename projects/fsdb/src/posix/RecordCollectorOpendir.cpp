@@ -28,6 +28,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -68,12 +69,14 @@ void RecordCollector::collect_path_impl(
   // other mounts.
   struct stat root_stat{};
   if(::stat(root.c_str(), &root_stat) != 0) {
-    LOG(INFO) << "Failed to read " << root << " (" << std::strerror(errno) << ")";
+    LOG(INFO) << "Failed to read " << root << " ("
+              << std::error_code(errno, std::generic_category()).message()
+              << ")";
     return;
   }
 
   std::vector<PendingDirectory> pending;
-  pending.push_back({path_id, std::move(root)});
+  pending.push_back({.id = path_id, .path = std::move(root)});
   while(!pending.empty()) {
     PendingDirectory const current = std::move(pending.back());
     pending.pop_back();
@@ -81,11 +84,13 @@ void RecordCollector::collect_path_impl(
     std::unique_ptr<DIR, DirCloser> const dir(::opendir(current.path.c_str()));
     if(!dir) {
       LOG(INFO) << "Failed to open " << current.path << " ("
-                << std::strerror(errno) << ")";
+                << std::error_code(errno, std::generic_category()).message()
+                << ")";
       continue;
     }
 
-    while(dirent const* entry = ::readdir(dir.get())) {
+    // POSIX guarantees readdir() is thread-safe on distinct DIR streams.
+    while(dirent const* entry = ::readdir(dir.get())) { // NOLINT(concurrency-mt-unsafe)
       if(std::strcmp(entry->d_name, ".") == 0 ||
          std::strcmp(entry->d_name, "..") == 0) {
         continue;
@@ -133,7 +138,7 @@ void RecordCollector::collect_path_impl(
         }
         auto const id = target_->add_directory_unordered(current.id, props);
         report_progress();
-        pending.push_back({id, entry_path + '/'});
+        pending.push_back({.id = id, .path = entry_path + '/'});
       }
       else if(is_file) {
         RecordProperties props(entry->d_name);

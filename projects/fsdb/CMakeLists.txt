@@ -131,7 +131,7 @@ target_include_directories(fsdb_database
     "${CMAKE_CURRENT_LIST_DIR}/src" 
 )
 
-target_compile_features(fsdb_database PUBLIC cxx_std_20)
+target_compile_features(fsdb_database PUBLIC cxx_std_23)
 
 target_link_libraries(fsdb_database
   PUBLIC 
@@ -166,7 +166,7 @@ target_include_directories(fsdb_serialisation
     "${CMAKE_CURRENT_LIST_DIR}/src"
 )
 
-target_compile_features(fsdb_serialisation PUBLIC cxx_std_20)
+target_compile_features(fsdb_serialisation PUBLIC cxx_std_23)
 
 target_link_libraries(fsdb_serialisation
   PUBLIC
@@ -235,7 +235,7 @@ foreach(IMPL ${COLLECTOR_IMPLS})
       "${CMAKE_CURRENT_LIST_DIR}/src"
   )
   
-  target_compile_features(fsdb_collector_impl_${IMPL} PUBLIC cxx_std_20)
+  target_compile_features(fsdb_collector_impl_${IMPL} PUBLIC cxx_std_23)
 endforeach()
 
 if(APPLE)
@@ -281,7 +281,7 @@ target_include_directories(
   PRIVATE 
     "${CMAKE_CURRENT_LIST_DIR}/src")
 
-target_compile_features(fsdb_collector PUBLIC cxx_std_20)
+target_compile_features(fsdb_collector PUBLIC cxx_std_23)
 
 target_link_libraries(
     fsdb_collector

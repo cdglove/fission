@@ -56,7 +56,7 @@ namespace {
 // counts.
 bool is_path_term(std::string_view term, bool regex) {
   if(regex) {
-    return term.find('/') != std::string_view::npos;
+    return term.contains('/');
   }
   return term.find_first_of(PathView::separators) != std::string_view::npos;
 }
@@ -142,10 +142,9 @@ bool term_implies(
     bool previous_case_sensitive) {
   if(previous_case_sensitive) {
     // A match ignoring case doesn't mean the case matches.
-    return term_case_sensitive && term.find(previous) != std::string::npos;
+    return term_case_sensitive && term.contains(previous);
   }
-  return detail::fold_case(term).find(detail::fold_case(previous)) !=
-         std::string::npos;
+  return detail::fold_case(term).contains(detail::fold_case(previous));
 }
 
 } // namespace
@@ -247,7 +246,7 @@ class TermMatcher {
   bool matches(StringView text) const {
     switch(kind_) {
       case Kind::Text:
-        return text.find(text_) != StringView::npos;
+        return text.contains(text_);
       case Kind::FoldedText:
         return contains_folded(text, text_);
       case Kind::Regex:

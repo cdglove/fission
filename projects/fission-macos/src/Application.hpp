@@ -27,7 +27,7 @@ class Application {
   Application(Application const&) = delete;
   Application& operator=(Application const&) = delete;
 
-  int Run(int argc, char const* argv[]);
+  int Run(int argc, char const* const* argv);
 
   class Impl;
 

@@ -23,6 +23,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -52,8 +53,14 @@ constexpr auto kProgressInterval = std::chrono::milliseconds(250);
 void dump_csv(fsdb::Database const& db) {
   std::stringstream filename;
   auto const now = std::chrono::system_clock::now();
-  std::time_t t_c = std::chrono::system_clock::to_time_t(now);
-  filename << "db-" << std::put_time(std::localtime(&t_c), "%F_%T") << ".csv";
+  std::time_t const t_c = std::chrono::system_clock::to_time_t(now);
+  std::tm local_tm{};
+#ifdef _WIN32
+  localtime_s(&local_tm, &t_c);
+#else
+  localtime_r(&t_c, &local_tm);
+#endif
+  filename << "db-" << std::put_time(&local_tm, "%F_%T") << ".csv";
   LOG(INFO) << "Dumping database to " << filename.str();
   std::ofstream fout(filename.str());
   if(!fout.is_open()) {
@@ -85,7 +92,7 @@ FsReaderServiceImpl::WorkerPoolLease FsReaderServiceImpl::acquire_workers() {
     workers_ = std::make_shared<boost::executors::basic_thread_pool>(
         std::max(1u, std::thread::hardware_concurrency()));
   }
-  return WorkerPoolLease(*this, workers_);
+  return {*this, workers_};
 }
 
 bool FsReaderServiceImpl::has_workers() {
@@ -163,12 +170,13 @@ Status FsReaderServiceImpl::append_to_database(
   uint64_t const baseline_change_id = change_reader_.get_current_change_id(
       request.mount_points);
   auto const history_ids = change_reader_.history_ids(request.mount_points);
-  auto const existing_history_ids =
-      header.mount_points.empty()
-          ? std::vector<std::string>{}
-          : (header.mount_points == request.mount_points
-                 ? history_ids
-                 : change_reader_.history_ids(header.mount_points));
+  std::vector<std::string> existing_history_ids;
+  if(!header.mount_points.empty()) {
+    existing_history_ids =
+        header.mount_points == request.mount_points
+            ? history_ids
+            : change_reader_.history_ids(header.mount_points);
+  }
 
   fsdb::BulkRecordAdder adder = db.begin_bulk_add();
   fsdb::RecordCollector collector(adder);
@@ -250,7 +258,8 @@ Status FsReaderServiceImpl::append_to_database(
       if(::chown(db_path.c_str(), request.owner_uid, request.owner_gid) != 0) {
         LOG(WARNING) << "Failed to chown " << db_path << " to "
                      << request.owner_uid << ":" << request.owner_gid << " ("
-                     << std::strerror(errno) << ")";
+                     << std::error_code(errno, std::generic_category()).message()
+                     << ")";
       }
     }
 #endif

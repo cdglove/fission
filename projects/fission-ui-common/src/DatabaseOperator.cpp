@@ -293,7 +293,7 @@ class DatabaseOperatorImpl : public DatabaseOperator {
 
     workers_.submit([fn = std::forward<Fn>(fn),
                      promise = std::move(promise),
-                     ... args = std::forward<Args>(args)]() mutable {
+                     ... args = std::forward<Args>(args)] mutable {
       try {
         if constexpr(std::is_void_v<ResultType>) {
           fn(std::forward<Args>(args)...);
@@ -413,7 +413,7 @@ Future<fsdb::View> DatabaseOperator::async_make_view(
     fsdb::SynchronisedDatabase& database,
     fsdb::RecordAttribute sort,
     std::optional<fsdb::ViewFilter> filter) {
-  return async([this, &database, sort, filter = std::move(filter)]() mutable {
+  return async([this, &database, sort, filter = std::move(filter)] mutable {
     return impl(this)->make_view(database, sort, std::move(filter));
   });
 }
@@ -422,7 +422,7 @@ Future<fsdb::View> DatabaseOperator::async_refine_view(
     fsdb::SynchronisedDatabase& database,
     fsdb::SynchronisedView const& from,
     fsdb::ViewFilter filter) {
-  return async([this, &database, &from, filter = std::move(filter)]() mutable {
+  return async([this, &database, &from, filter = std::move(filter)] mutable {
     return impl(this)->refine_view(database, from, std::move(filter));
   });
 }
@@ -430,7 +430,7 @@ Future<fsdb::View> DatabaseOperator::async_refine_view(
 Future<void> DatabaseOperator::async_release_view(
     fsdb::SynchronisedDatabase& database,
     fsdb::View view) {
-  return async([this, &database, view = std::move(view)]() mutable {
+  return async([this, &database, view = std::move(view)] mutable {
     impl(this)->release_view(database, std::move(view));
   });
 }

@@ -32,6 +32,8 @@
 #include "fsdb/RecordCollector.hpp"
 #include "fsdb/RecordMatch.hpp"
 
+namespace {
+
 struct Command {
   bool find_files = false;
   bool find_dirs = false;
@@ -59,13 +61,13 @@ Command parse_command(std::string_view input) {
   });
 
   for(std::string_view opt : options) {
-    if(opt.starts_with("-")) {
+    if(opt.starts_with('-')) {
       for(auto flag = opt.cbegin() + 1; flag != opt.cend(); ++flag) {
         if(*flag == 'h') {
           cmd.help_requested = true;
           return cmd;
         }
-        else if(*flag == 'f') {
+        if(*flag == 'f') {
           cmd.find_files = true;
         }
         else if(*flag == 'd') {
@@ -78,7 +80,7 @@ Command parse_command(std::string_view input) {
           cmd.force_print = true;
         }
         else {
-          log_error() << "Unknown option: " << *flag << std::endl;
+          log_error() << "Unknown option: " << *flag << '\n';
           cmd.help_requested = true;
         }
       }
@@ -105,8 +107,7 @@ void print_help() {
                "-l Don't prompt for long file list.\n"
                "\n"
                "Options may be combined.\n"
-               "For example -fd to find files and directories."
-            << std::endl;
+               "For example -fd to find files and directories.\n";
 }
 
 void prompt() {
@@ -119,6 +120,8 @@ struct AutoPrompter {
   }
 };
 
+} // namespace
+
 int main(int argc, char** argv) {
   if(argc < 2) {
     print_help();
@@ -128,14 +131,14 @@ int main(int argc, char** argv) {
   char const* const timer_format = "%w seconds (%u user, %s sys)";
   fsdb::Database db;
   for(int i = 1; i < argc; ++i) {
-    std::cout << "Indexing " << argv[i] << std::endl;
+    std::cout << "Indexing " << argv[i] << '\n';
     boost::timer::cpu_timer collection_timer;
     fsdb::BulkRecordAdder adder = db.begin_bulk_add();
     fsdb::RecordCollector collector(adder);
     collector.collect_path(argv[i]);
     collection_timer.stop();
     std::cout << "Collected " << db.file_count() << " files in "
-              << collection_timer.format(3, timer_format) << "." << std::endl;
+              << collection_timer.format(3, timer_format) << ".\n";
     collector.commit();
   }
 
@@ -153,7 +156,7 @@ int main(int argc, char** argv) {
     }
 
     if(cmd.search_terms.empty()) {
-      std::cout << "Missing search term." << std::endl;
+      std::cout << "Missing search term.\n";
       continue;
     }
 
@@ -164,17 +167,17 @@ int main(int argc, char** argv) {
         std::back_inserter(found));
     search_timer.stop();
     std::cout << "Found " << found.size() << " files in "
-              << search_timer.format(3, timer_format) << "." << std::endl;
+              << search_timer.format(3, timer_format) << ".\n";
 
     std::vector<std::string> paths;
     paths.resize(found.size());
     boost::timer::cpu_timer path_timer;
-    std::transform(found.begin(), found.end(), paths.begin(), [&db](fsdb::File file) {
+    std::ranges::transform(found, paths.begin(), [&db](fsdb::File file) {
       return file.path(db).native_string();
     });
     path_timer.stop();
     std::cout << "Converted paths in " << path_timer.format(3, timer_format)
-              << "." << std::endl;
+              << ".\n";
 
     if(paths.size() > 100 && !cmd.force_print) {
       std::cout << "More than 100 files found. Print them all (y/n)? ";
@@ -185,9 +188,8 @@ int main(int argc, char** argv) {
       }
     }
 
-    std::copy(
-        paths.begin(),
-        paths.end(),
+    std::ranges::copy(
+        paths,
         std::ostream_iterator<boost::filesystem::path>(std::cout, "\n"));
   }
   return 0;

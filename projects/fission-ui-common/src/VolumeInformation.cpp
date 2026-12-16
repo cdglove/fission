@@ -46,7 +46,7 @@
 #  endif
 #  include <sddl.h> // for ConvertSidToStringSidW
 #  include <boost/nowide/convert.hpp>
-#elif !defined(__APPLE__)
+#elifndef __APPLE__
 #  define FISSION_SUPPORT_POSIXVOLUMESNOOP 0
 #endif
 // clang-format on

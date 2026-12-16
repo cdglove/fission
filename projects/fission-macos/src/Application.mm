@@ -35,7 +35,7 @@
 
 class Application::Impl {
  public:
-  int Run(int argc, char const* argv[]) {
+  int Run(int argc, char const* const* argv) {
     @autoreleasepool {
       fission::ui::MemoryCategoryScope const scope(
           fission::ui::MemoryCategory::Ui);
@@ -273,6 +273,6 @@ Application::Application() : impl_(std::make_unique<Impl>()) {
 
 Application::~Application() = default;
 
-int Application::Run(int argc, char const* argv[]) {
+int Application::Run(int argc, char const* const* argv) {
   return impl_->Run(argc, argv);
 }

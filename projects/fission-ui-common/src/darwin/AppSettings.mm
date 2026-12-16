@@ -43,16 +43,19 @@ struct IndexKey {
 
 std::array<IndexKey, 10> IndexKeys() {
   return {{
-      {@"Index.FileSize", &IndexSettings::file_size},
-      {@"Index.DirectorySize", &IndexSettings::directory_size},
-      {@"Index.ModifiedDate", &IndexSettings::modified_date},
-      {@"Index.CreatedDate", &IndexSettings::created_date},
-      {@"Index.AccessedDate", &IndexSettings::accessed_date},
-      {@"Index.FastNameSort", &IndexSettings::fast_name_sort},
-      {@"Index.FastSizeSort", &IndexSettings::fast_size_sort},
-      {@"Index.FastModifiedSort", &IndexSettings::fast_modified_sort},
-      {@"Index.FastCreatedSort", &IndexSettings::fast_created_sort},
-      {@"Index.FastAccessedSort", &IndexSettings::fast_accessed_sort},
+      {.key = @"Index.FileSize", .member = &IndexSettings::file_size},
+      {.key = @"Index.DirectorySize", .member = &IndexSettings::directory_size},
+      {.key = @"Index.ModifiedDate", .member = &IndexSettings::modified_date},
+      {.key = @"Index.CreatedDate", .member = &IndexSettings::created_date},
+      {.key = @"Index.AccessedDate", .member = &IndexSettings::accessed_date},
+      {.key = @"Index.FastNameSort", .member = &IndexSettings::fast_name_sort},
+      {.key = @"Index.FastSizeSort", .member = &IndexSettings::fast_size_sort},
+      {.key = @"Index.FastModifiedSort",
+       .member = &IndexSettings::fast_modified_sort},
+      {.key = @"Index.FastCreatedSort",
+       .member = &IndexSettings::fast_created_sort},
+      {.key = @"Index.FastAccessedSort",
+       .member = &IndexSettings::fast_accessed_sort},
   }};
 }
 

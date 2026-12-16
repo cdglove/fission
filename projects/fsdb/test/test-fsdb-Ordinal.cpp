@@ -599,8 +599,7 @@ BOOST_AUTO_TEST_CASE(Ordinal_removing_a_column_empties_views_sorted_by_it) {
   // A new view of the size sorts by file sizes alone.
   fsdb::View const resorted = db.make_view(fsdb::RecordAttribute::Size);
   BOOST_TEST(resorted.size() == db.record_count());
-  BOOST_TEST(
-      std::is_sorted(resorted.begin(), resorted.end(), fsdb::RecordCompareSize(db)));
+  BOOST_TEST(std::ranges::is_sorted(resorted, fsdb::RecordCompareSize(db)));
 }
 
 BOOST_AUTO_TEST_CASE(Ordinal_find_goes_to_the_record_among_equivalent_records) {

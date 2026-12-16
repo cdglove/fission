@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <string>
@@ -33,6 +34,7 @@
 #include "CallbackTarget.hpp"
 #include "OptionsDialog.hpp"
 #include "RecordListView.hpp"
+#include "absl/log/log.h"
 #include "fission/ui/AppSettings.hpp"
 #include "fission/ui/DatabaseOperator.hpp"
 #include "fission/ui/LogWindowSink.hpp"
@@ -132,7 +134,7 @@ class MainWindow::Impl {
     __weak NSTextView* weak_tv = log_text_view_;
     __weak NSView* weak_scroll = log_scroll_view_;
     log_sink_ = std::make_unique<fission::ui::LogWindowSink>(
-        [weak_tv, weak_scroll](std::string line) {
+        [weak_tv, weak_scroll](std::string const& line) {
           NSString* text = ToNSString(line);
           if (text.length == 0) {
             return;
@@ -198,7 +200,13 @@ class MainWindow::Impl {
   }
 
   ~Impl() {
-    Shutdown();
+    try {
+      Shutdown();
+    } catch (std::exception const& ex) {
+      LOG(ERROR) << "Exception during shutdown: " << ex.what();
+    } catch (...) {
+      LOG(ERROR) << "Unknown exception during shutdown";
+    }
   }
 
   void Show() {
@@ -426,7 +434,7 @@ class MainWindow::Impl {
     split_view_.translatesAutoresizingMaskIntoConstraints = NO;
 
     record_list_ = std::make_unique<RecordListView>();
-    NSView* record_view = (__bridge NSView*)record_list_->NativeView();
+    auto* record_view = (__bridge NSView*)record_list_->NativeView();
     [split_view_ addArrangedSubview:record_view];
 
     log_scroll_view_ = [[NSScrollView alloc] init];
@@ -669,7 +677,7 @@ void FissionSessionProvider::ShowError(std::string_view message) {
 
 void FissionSessionProvider::FatalError(std::string_view message) {
   ShowError(message);
-  std::exit(1);
+  std::exit(1); // NOLINT(concurrency-mt-unsafe)
 }
 
 void FissionSessionProvider::ViewUpdated() {

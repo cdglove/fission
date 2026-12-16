@@ -69,9 +69,8 @@ BOOST_FIXTURE_TEST_CASE(creates_directories_and_writes_prefix, TempDirFixture) {
     LOG(INFO).ToSinkOnly(&sink) << "hello";
   }
   auto text = read(log);
-  BOOST_TEST(text.find("hello\n") != std::string::npos);
-  BOOST_TEST(
-      text.find("test-fission-logging-RotatingFileSink.cpp:") != std::string::npos);
+  BOOST_TEST(text.contains("hello\n"));
+  BOOST_TEST(text.contains("test-fission-logging-RotatingFileSink.cpp:"));
 }
 
 BOOST_FIXTURE_TEST_CASE(appends_to_existing_log, TempDirFixture) {
@@ -84,13 +83,13 @@ BOOST_FIXTURE_TEST_CASE(appends_to_existing_log, TempDirFixture) {
   }
   auto text = read(log);
   BOOST_TEST(text.rfind("previous run\n", 0) == 0u);
-  BOOST_TEST(text.find("this run") != std::string::npos);
+  BOOST_TEST(text.contains("this run"));
 }
 
 BOOST_FIXTURE_TEST_CASE(warnings_are_flushed_immediately, TempDirFixture) {
   RotatingFileSink sink(log);
   LOG(WARNING).ToSinkOnly(&sink) << "careful";
-  BOOST_TEST(read(log).find("careful") != std::string::npos);
+  BOOST_TEST(read(log).contains("careful"));
 }
 
 BOOST_FIXTURE_TEST_CASE(rotates_and_keeps_max_files, TempDirFixture) {
@@ -106,9 +105,9 @@ BOOST_FIXTURE_TEST_CASE(rotates_and_keeps_max_files, TempDirFixture) {
   BOOST_TEST(!boost::filesystem::exists(rotated(3)));
 
   // Newest in the log, then progressively older.
-  BOOST_TEST(read(log).find(message(9)) != std::string::npos);
-  BOOST_TEST(read(rotated(1)).find(message(8)) != std::string::npos);
-  BOOST_TEST(read(rotated(2)).find(message(7)) != std::string::npos);
+  BOOST_TEST(read(log).contains(message(9)));
+  BOOST_TEST(read(rotated(1)).contains(message(8)));
+  BOOST_TEST(read(rotated(2)).contains(message(7)));
   for(auto const& p : {log, rotated(1), rotated(2)}) {
     BOOST_TEST(boost::filesystem::file_size(p) <= 200u);
   }
@@ -120,8 +119,8 @@ BOOST_FIXTURE_TEST_CASE(oversized_message_still_written, TempDirFixture) {
     LOG(INFO).ToSinkOnly(&sink) << message(1);
     LOG(INFO).ToSinkOnly(&sink) << message(2);
   }
-  BOOST_TEST(read(log).find(message(2)) != std::string::npos);
-  BOOST_TEST(read(rotated(1)).find(message(1)) != std::string::npos);
+  BOOST_TEST(read(log).contains(message(2)));
+  BOOST_TEST(read(rotated(1)).contains(message(1)));
 }
 
 BOOST_FIXTURE_TEST_CASE(single_file_starts_over, TempDirFixture) {
@@ -133,8 +132,8 @@ BOOST_FIXTURE_TEST_CASE(single_file_starts_over, TempDirFixture) {
   }
   BOOST_TEST(!boost::filesystem::exists(rotated(1)));
   auto text = read(log);
-  BOOST_TEST(text.find(message(4)) != std::string::npos);
-  BOOST_TEST(text.find(message(0)) == std::string::npos);
+  BOOST_TEST(text.contains(message(4)));
+  BOOST_TEST(!text.contains(message(0)));
 }
 
 BOOST_FIXTURE_TEST_CASE(max_verbosity_zero_skips_vlog, TempDirFixture) {
@@ -147,8 +146,8 @@ BOOST_FIXTURE_TEST_CASE(max_verbosity_zero_skips_vlog, TempDirFixture) {
   }
   absl::SetGlobalVLogLevel(0);
   auto text = read(log);
-  BOOST_TEST(text.find("plain") != std::string::npos);
-  BOOST_TEST(text.find("verbose") == std::string::npos);
+  BOOST_TEST(text.contains("plain"));
+  BOOST_TEST(!text.contains("verbose"));
 }
 
 BOOST_FIXTURE_TEST_CASE(default_keeps_vlog, TempDirFixture) {
@@ -158,7 +157,7 @@ BOOST_FIXTURE_TEST_CASE(default_keeps_vlog, TempDirFixture) {
     VLOG(1).ToSinkOnly(&sink) << "verbose";
   }
   absl::SetGlobalVLogLevel(0);
-  BOOST_TEST(read(log).find("verbose") != std::string::npos);
+  BOOST_TEST(read(log).contains("verbose"));
 }
 
 BOOST_FIXTURE_TEST_CASE(min_severity_skips_lower, TempDirFixture) {
@@ -168,8 +167,8 @@ BOOST_FIXTURE_TEST_CASE(min_severity_skips_lower, TempDirFixture) {
     LOG(WARNING).ToSinkOnly(&sink) << "warning";
   }
   auto text = read(log);
-  BOOST_TEST(text.find("info") == std::string::npos);
-  BOOST_TEST(text.find("warning") != std::string::npos);
+  BOOST_TEST(!text.contains("info"));
+  BOOST_TEST(text.contains("warning"));
 }
 
 BOOST_FIXTURE_TEST_CASE(session_log_path_sorts_by_start_time, TempDirFixture) {
@@ -258,7 +257,7 @@ BOOST_AUTO_TEST_CASE(default_system_log_directory) {
   auto dir = DefaultSystemLogDirectory("Fission").generic_string();
 #ifdef _WIN32
   BOOST_TEST(dir.ends_with("/Fission/Logs"));
-#elif defined(__APPLE__)
+#elifdef __APPLE__
   BOOST_TEST(dir == "/Library/Logs/Fission");
 #else
   BOOST_TEST(dir == "/var/log/Fission");
@@ -270,7 +269,7 @@ BOOST_AUTO_TEST_CASE(default_log_directory) {
   BOOST_REQUIRE(!dir.empty());
 #ifdef _WIN32
   BOOST_TEST(dir.ends_with("/Fission/Logs"));
-#elif defined(__APPLE__)
+#elifdef __APPLE__
   BOOST_TEST(dir.ends_with("/Library/Logs/Fission"));
 #else
   BOOST_TEST(dir.ends_with("/Fission"));

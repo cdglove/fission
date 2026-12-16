@@ -90,7 +90,7 @@ class FsReaderServiceImpl final {
   std::mutex workers_mutex_;
   std::shared_ptr<boost::executors::basic_thread_pool> workers_;
   std::size_t active_scans_ = 0;
-  std::chrono::steady_clock::time_point workers_idle_since_{};
+  std::chrono::steady_clock::time_point workers_idle_since_;
 };
 
 } // namespace fission_daemon

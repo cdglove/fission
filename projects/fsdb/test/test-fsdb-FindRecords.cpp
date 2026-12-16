@@ -160,7 +160,7 @@ BOOST_AUTO_TEST_CASE(contains_folded_agrees_with_reference) {
     for(char c : name) {
       folded_name.push_back(static_cast<char>(fsdb::detail::fold_case(c)));
     }
-    return folded_name.find(fsdb::detail::fold_case(term)) != std::string::npos;
+    return folded_name.contains(fsdb::detail::fold_case(term));
   };
 
   std::size_t matches = 0;

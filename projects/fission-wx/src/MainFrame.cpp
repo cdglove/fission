@@ -162,7 +162,7 @@ MainFrame::MainFrame()
 
 #ifdef __WXMSW__
   SetIcon(wxICON(DefaultTitleBar));
-#elif defined(__WXGTK__)
+#elifdef __WXGTK__
   // Desktops that match the window to fission.desktop use its icon instead.
   // This covers the rest, and running without installing.
   wxIconBundle icons;
@@ -572,7 +572,7 @@ void FissionSessionProvider::ShowError(std::string_view message) {
 
 void FissionSessionProvider::FatalError(std::string_view message) {
   ShowError(message);
-  exit(1);
+  exit(1); // NOLINT(concurrency-mt-unsafe)
 }
 
 void FissionSessionProvider::ViewUpdated() {

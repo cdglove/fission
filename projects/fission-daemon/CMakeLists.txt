@@ -50,7 +50,7 @@ target_sources(fission-daemon-ippc
       include/fission_daemon/FsChangeReader.hpp
 )
 
-target_compile_features(fission-daemon-ippc PUBLIC cxx_std_20)
+target_compile_features(fission-daemon-ippc PUBLIC cxx_std_23)
 
 target_link_libraries(
   fission-daemon-ippc
@@ -123,7 +123,7 @@ target_sources(fission-daemon
 
 target_include_directories(fission-daemon PRIVATE src "${PROJECT_BINARY_DIR}/include")
 
-target_compile_features(fission-daemon PUBLIC cxx_std_20)
+target_compile_features(fission-daemon PUBLIC cxx_std_23)
 
 if(APPLE)
   find_library(FW_CORE_SERVICES CoreServices)
@@ -167,7 +167,7 @@ add_executable(
   $<$<BOOL:${WIN32}>:src/win32/SocketSecurity.cpp>)
 
 target_include_directories(test-fission-daemon PRIVATE src)
-target_compile_features(test-fission-daemon PUBLIC cxx_std_20)
+target_compile_features(test-fission-daemon PUBLIC cxx_std_23)
 
 target_link_libraries(
   test-fission-daemon

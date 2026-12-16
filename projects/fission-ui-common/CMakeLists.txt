@@ -74,7 +74,7 @@ if(APPLE)
     PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 
-target_compile_features(fission-ui-common PUBLIC cxx_std_20)
+target_compile_features(fission-ui-common PUBLIC cxx_std_23)
 
 target_link_libraries(
   fission-ui-common
@@ -127,7 +127,7 @@ if(APPLE)
     PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 
-target_compile_features(fission-ui-backend PUBLIC cxx_std_20)
+target_compile_features(fission-ui-backend PUBLIC cxx_std_23)
 
 target_link_libraries(
   fission-ui-backend

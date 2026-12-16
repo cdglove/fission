@@ -176,7 +176,7 @@ BOOST_AUTO_TEST_CASE(memory_counts_each_column_and_fast_sort) {
   IndexSettings dated;
   dated.file_size = false;
   dated.fast_created_sort = true;
-  BOOST_TEST(dated.memory_bytes(100, 10) == 12u * 110u);
+  BOOST_TEST(dated.memory_bytes(100, 10) == std::uint64_t{12} * 110u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

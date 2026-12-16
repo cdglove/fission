@@ -19,7 +19,7 @@ project(fission-utilities LANGUAGES CXX)
 if(WIN32)
   add_executable(fs-to-csv)
   target_sources(fs-to-csv PRIVATE FsToCsv.cpp)
-  target_compile_features(fs-to-csv PUBLIC cxx_std_20)
+  target_compile_features(fs-to-csv PUBLIC cxx_std_23)
   target_link_libraries(
     fs-to-csv
     PRIVATE fsdb::database
@@ -28,7 +28,7 @@ if(WIN32)
 
   add_executable(read-mft-libntfs)
   target_sources(read-mft-libntfs PRIVATE ReadMftLibNtfs.cpp)
-  target_compile_features(read-mft-libntfs PUBLIC cxx_std_20)
+  target_compile_features(read-mft-libntfs PUBLIC cxx_std_23)
   target_link_libraries(read-mft-libntfs PRIVATE ntfs
                                                  fission_boost_assert_handler)
 endif()

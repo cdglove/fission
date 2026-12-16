@@ -53,6 +53,15 @@
 #   readability-qualified-auto: its fixes put const before the type, and in
 #     templates where an iterator is a pointer in only some instantiations,
 #     they don't compile.
+#   google-objc-function-naming, google-objc-global-variable-declaration:
+#     report C++ functions and constants in headers included from .mm files.
+#   google-build-using-namespace: tests and .cpp files intentionally use
+#     using namespace in local/test scopes; google-global-names-in-headers
+#     guards headers.
+#   google-explicit-constructor: Path, Record, ZeroInitAllocator, and CfRef
+#     have intentional implicit converting constructors/operators.
+#   readability-redundant-parentheses: false positives on Objective-C @(...)
+#     boxed expressions in .mm files.
 #
 # Turned off for now and worth doing separately:
 #   misc-include-cleaner: only sees the headers needed on the platform it
@@ -62,16 +71,23 @@
 # pro-type-*, owning-memory, ...) don't fit low-level container code.
 Checks: >
   -*,
+  abseil-*,
+  boost-*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-multi-level-implicit-pointer-conversion,
   -bugprone-random-generator-seed,
   -bugprone-signed-bitwise,
   -bugprone-unchecked-optional-access,
+  concurrency-*,
   cppcoreguidelines-misleading-capture-default-by-value,
   cppcoreguidelines-prefer-member-initializer,
   cppcoreguidelines-rvalue-reference-param-not-moved,
   cppcoreguidelines-slicing,
+  google-build-explicit-make-pair,
+  google-global-names-in-headers,
+  google-objc-avoid-nsobject-new,
+  google-objc-avoid-throwing-exception,
   misc-*,
   -misc-const-correctness,
   -misc-include-cleaner,
@@ -83,8 +99,11 @@ Checks: >
   -modernize-use-integer-sign-comparison,
   -modernize-use-nodiscard,
   -modernize-use-trailing-return-type,
+  objc-*,
   performance-*,
   -performance-enum-size,
+  portability-*,
+  -portability-avoid-pragma-once,
   readability-*,
   -readability-function-cognitive-complexity,
   -readability-identifier-length,
@@ -95,10 +114,11 @@ Checks: >
   -readability-math-missing-parentheses,
   -readability-qualified-auto,
   -readability-named-parameter,
+  -readability-redundant-parentheses,
   -readability-trailing-comma,
   -readability-uppercase-literal-suffix
 
-HeaderFilterRegex: '/projects/(fission-common|fission-daemon|fission-ui-common|fission-wx|fsdb)/'
+HeaderFilterRegex: '/projects/[^/]+/'
 
 CheckOptions:
   # A throw from main ends the program, which is what's wanted.

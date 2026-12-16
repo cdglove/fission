@@ -57,7 +57,8 @@ class GenericOrdinal : public Ordinal {
   void resolve(detail::AddedRecords const& added, detail::Executor& executor);
   void remove(Record rec);
   void add(Record rec);
-  ContainerType::const_iterator find(Record rec) const override;
+  // Explicitly instantiated in Ordinals.cpp for every Comparison type.
+  ContainerType::const_iterator find(Record rec) const override; // NOLINT(portability-template-virtual-member-function)
   ContainerType::iterator find(Record rec);
   void handle_record_changed(ContainerType::iterator old_location, Record rec);
   // Sorts the records it has again, after their values changed. Unlike
