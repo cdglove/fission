@@ -14,6 +14,7 @@
 #include "FsReaderServer.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -42,12 +43,12 @@
 #include "fission_daemon/Protocol.hpp"
 
 namespace fission_daemon {
-namespace {
 
-class Session : public std::enable_shared_from_this<Session> {
+class FsReaderServer::Session
+    : public std::enable_shared_from_this<FsReaderServer::Session> {
  public:
-  Session(FsReaderServiceImpl& service, Socket socket)
-      : service_(service)
+  Session(FsReaderServer& server, Socket socket)
+      : server_(server)
       , socket_(std::move(socket)) {
   }
 
@@ -102,7 +103,12 @@ class Session : public std::enable_shared_from_this<Session> {
         throw std::runtime_error("Failed to send progress: " + ec.message());
       }
     };
-    FsReaderServer::dispatch_request(service_, in_buf_, out_buf_, send_progress);
+    FsReaderServer::dispatch_request(
+        server_.service_,
+        in_buf_,
+        out_buf_,
+        send_progress);
+    server_.schedule_worker_reap();
 
     out_length_ = static_cast<std::uint32_t>(out_buf_.size());
     std::array<boost::asio::const_buffer, 2> const buffers = {
@@ -122,7 +128,7 @@ class Session : public std::enable_shared_from_this<Session> {
         });
   }
 
-  FsReaderServiceImpl& service_;
+  FsReaderServer& server_;
   Socket socket_;
   // Frames start with their length. Client and daemon always run on the same
   // machine, so it's sent as it's laid out in memory.
@@ -133,8 +139,6 @@ class Session : public std::enable_shared_from_this<Session> {
   Payload progress_buf_;
 };
 
-} // namespace
-
 FsReaderServer::FsReaderServer(
     FsReaderServiceImpl& service,
     std::string socket_path,
@@ -142,7 +146,8 @@ FsReaderServer::FsReaderServer(
     : service_(service)
     , socket_path_(std::move(socket_path))
     , num_threads_(num_threads > 0 ? num_threads : 1)
-    , acceptor_(io_context_) {
+    , acceptor_(io_context_)
+    , idle_reap_timer_(io_context_) {
 }
 
 // A throw while shutting down ends the program.
@@ -241,6 +246,11 @@ void FsReaderServer::wait() {
 
 void FsReaderServer::stop() {
   stopping_.store(true);
+  {
+    std::scoped_lock const lock(timer_mutex_);
+    reap_timer_armed_ = false;
+    idle_reap_timer_.cancel();
+  }
   io_context_.stop();
   wait();
 
@@ -258,12 +268,46 @@ void FsReaderServer::stop() {
 void FsReaderServer::start_accept() {
   acceptor_.async_accept([this](boost::system::error_code ec, Socket socket) {
     if(!ec && !stopping_.load()) {
-      std::make_shared<Session>(service_, std::move(socket))->start();
+      std::make_shared<Session>(*this, std::move(socket))->start();
     }
     if(!stopping_.load() && acceptor_.is_open()) {
       start_accept();
     }
   });
+}
+
+void FsReaderServer::schedule_worker_reap() {
+  if(stopping_.load() || !service_.has_workers()) {
+    return;
+  }
+  std::scoped_lock const lock(timer_mutex_);
+  if(reap_timer_armed_ || stopping_.load()) {
+    return;
+  }
+  arm_reap_timer_locked(std::chrono::seconds(30));
+}
+
+void FsReaderServer::arm_reap_timer_locked(
+    std::chrono::steady_clock::duration delay) {
+  constexpr auto kWorkerIdleTimeout = std::chrono::seconds(30);
+  reap_timer_armed_ = true;
+  idle_reap_timer_.expires_after(delay);
+  idle_reap_timer_.async_wait(
+      [this, kWorkerIdleTimeout](boost::system::error_code ec) {
+        if(ec || stopping_.load()) {
+          std::scoped_lock const lock(timer_mutex_);
+          reap_timer_armed_ = false;
+          return;
+        }
+        auto const next_delay = service_.reap_idle_workers(kWorkerIdleTimeout);
+        std::scoped_lock const lock(timer_mutex_);
+        if(next_delay && !stopping_.load()) {
+          arm_reap_timer_locked(*next_delay);
+        }
+        else {
+          reap_timer_armed_ = false;
+        }
+      });
 }
 
 void FsReaderServer::dispatch_request(

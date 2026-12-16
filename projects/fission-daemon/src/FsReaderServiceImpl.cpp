@@ -68,6 +68,60 @@ void dump_csv(fsdb::Database const& db) {
 
 namespace fission_daemon {
 
+FsReaderServiceImpl::WorkerPoolLease::~WorkerPoolLease() {
+  {
+    std::scoped_lock const lock(owner_->workers_mutex_);
+    if(--owner_->active_scans_ == 0) {
+      owner_->workers_idle_since_ = std::chrono::steady_clock::now();
+    }
+  }
+  pool_.reset();
+}
+
+FsReaderServiceImpl::WorkerPoolLease FsReaderServiceImpl::acquire_workers() {
+  std::scoped_lock const lock(workers_mutex_);
+  ++active_scans_;
+  if(!workers_) {
+    workers_ = std::make_shared<boost::executors::basic_thread_pool>(
+        std::max(1u, std::thread::hardware_concurrency()));
+  }
+  return WorkerPoolLease(*this, workers_);
+}
+
+bool FsReaderServiceImpl::has_workers() {
+  std::scoped_lock const lock(workers_mutex_);
+  return workers_ != nullptr;
+}
+
+std::optional<std::chrono::steady_clock::duration>
+FsReaderServiceImpl::reap_idle_workers(
+    std::chrono::steady_clock::duration max_idle) {
+  std::shared_ptr<boost::executors::basic_thread_pool> to_destroy;
+  std::optional<std::chrono::steady_clock::duration> next_check;
+  {
+    std::scoped_lock const lock(workers_mutex_);
+    if(!workers_) {
+      return std::nullopt;
+    }
+    if(active_scans_ > 0) {
+      next_check = max_idle;
+    }
+    else {
+      auto const elapsed = std::chrono::steady_clock::now() - workers_idle_since_;
+      if(elapsed >= max_idle) {
+        to_destroy = std::move(workers_);
+      }
+      else {
+        next_check = max_idle - elapsed;
+      }
+    }
+  }
+  // Destroy outside the lock so joining worker threads does not block
+  // acquire_workers().
+  to_destroy.reset();
+  return next_check;
+}
+
 Status FsReaderServiceImpl::append_to_database(
     AppendToDatabaseRequest const& request,
     AppendToDatabaseResponse& response,
@@ -109,7 +163,12 @@ Status FsReaderServiceImpl::append_to_database(
   uint64_t const baseline_change_id = change_reader_.get_current_change_id(
       request.mount_points);
   auto const history_ids = change_reader_.history_ids(request.mount_points);
-  auto const existing_history_ids = change_reader_.history_ids(header.mount_points);
+  auto const existing_history_ids =
+      header.mount_points.empty()
+          ? std::vector<std::string>{}
+          : (header.mount_points == request.mount_points
+                 ? history_ids
+                 : change_reader_.history_ids(header.mount_points));
 
   fsdb::BulkRecordAdder adder = db.begin_bulk_add();
   fsdb::RecordCollector collector(adder);
@@ -125,11 +184,12 @@ Status FsReaderServiceImpl::append_to_database(
   std::vector<fsdb::Path> const excluded(
       request.excluded_paths.begin(),
       request.excluded_paths.end());
+  auto const workers_lease = acquire_workers();
   for(auto&& root : request.mount_points) {
     LOG(INFO) << "Reading " << root;
     report(ProgressReport::Phase::Scanning);
     try {
-      collector.collect_path(root, excluded, workers_);
+      collector.collect_path(root, excluded, workers_lease.get());
     }
     catch(std::exception& ex) {
       LOG(ERROR) << "Failed to populate database (" << ex.what() << ")";

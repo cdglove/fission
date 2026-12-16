@@ -16,6 +16,11 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <thread>
 
 #include <boost/thread/executors/basic_thread_pool.hpp>
@@ -45,12 +50,47 @@ class FsReaderServiceImpl final {
 
   Status get_stat_for_paths(StatPaths const& request, StatPathsResponse& response);
 
+  // Returns true if the scan worker pool is currently instantiated.
+  bool has_workers();
+
+  // Shuts down the scan worker pool if it has been idle for at least max_idle.
+  // Returns the remaining duration to wait before checking again, or nullopt
+  // if no worker pool exists (never created or just reaped).
+  std::optional<std::chrono::steady_clock::duration> reap_idle_workers(
+      std::chrono::steady_clock::duration max_idle);
+
  private:
+  class WorkerPoolLease {
+   public:
+    WorkerPoolLease(
+        FsReaderServiceImpl& owner,
+        std::shared_ptr<boost::executors::basic_thread_pool> pool)
+        : owner_(&owner)
+        , pool_(std::move(pool)) {
+    }
+    ~WorkerPoolLease();
+
+    WorkerPoolLease(WorkerPoolLease const&) = delete;
+    WorkerPoolLease& operator=(WorkerPoolLease const&) = delete;
+
+    boost::executors::basic_thread_pool& get() const {
+      return *pool_;
+    }
+
+   private:
+    FsReaderServiceImpl* owner_;
+    std::shared_ptr<boost::executors::basic_thread_pool> pool_;
+  };
+
+  WorkerPoolLease acquire_workers();
+
   FsChangeReader change_reader_;
-  // Shared by every request, so concurrent scans share the threads rather
-  // than each starting their own.
-  boost::executors::basic_thread_pool workers_{
-      std::max(1u, std::thread::hardware_concurrency())};
+  // Lazily created on the first scan and torn down after being idle so the
+  // daemon doesn't hold hardware_concurrency() idle threads forever.
+  std::mutex workers_mutex_;
+  std::shared_ptr<boost::executors::basic_thread_pool> workers_;
+  std::size_t active_scans_ = 0;
+  std::chrono::steady_clock::time_point workers_idle_since_{};
 };
 
 } // namespace fission_daemon

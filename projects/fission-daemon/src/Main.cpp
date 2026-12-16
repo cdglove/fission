@@ -27,7 +27,14 @@
 #include <string>
 
 #ifdef _WIN32
+#  ifndef NOMINMAX
+#    define NOMINMAX 1
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN 1
+#  endif
 #  include <process.h>
+#  include <windows.h>
 #  define getpid _getpid
 #else
 #  include <unistd.h>
@@ -69,7 +76,26 @@ namespace {
 
 bool running_as_root() {
 #ifdef _WIN32
-  return false;
+  SID_IDENTIFIER_AUTHORITY nt_authority = SECURITY_NT_AUTHORITY;
+  PSID system_sid = nullptr;
+  if(!AllocateAndInitializeSid(
+         &nt_authority,
+         1,
+         SECURITY_LOCAL_SYSTEM_RID,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         0,
+         &system_sid)) {
+    return false;
+  }
+  BOOL is_system = FALSE;
+  BOOL const ok = CheckTokenMembership(nullptr, system_sid, &is_system);
+  FreeSid(system_sid);
+  return ok && is_system;
 #else
   return geteuid() == 0;
 #endif

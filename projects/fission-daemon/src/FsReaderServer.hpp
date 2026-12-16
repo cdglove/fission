@@ -16,12 +16,15 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/steady_timer.hpp>
 
 #include "FsReaderServiceImpl.hpp"
 #include "fission_daemon/Protocol.hpp"
@@ -36,7 +39,7 @@ class FsReaderServer {
   explicit FsReaderServer(
       FsReaderServiceImpl& service,
       std::string socket_path = default_socket_path(),
-      std::size_t num_threads = 4);
+      std::size_t num_threads = 2);
   ~FsReaderServer();
 
   FsReaderServer(FsReaderServer const&) = delete;
@@ -59,7 +62,11 @@ class FsReaderServer {
       ProgressHandler const& progress);
 
  private:
+  class Session;
+
   void start_accept();
+  void schedule_worker_reap();
+  void arm_reap_timer_locked(std::chrono::steady_clock::duration delay);
 
   FsReaderServiceImpl& service_;
   std::string socket_path_;
@@ -69,6 +76,9 @@ class FsReaderServer {
 
   boost::asio::io_context io_context_;
   Acceptor acceptor_;
+  std::mutex timer_mutex_;
+  boost::asio::steady_timer idle_reap_timer_;
+  bool reap_timer_armed_ = false;
   std::vector<std::thread> worker_threads_;
 };
 

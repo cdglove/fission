@@ -146,9 +146,10 @@ void UsnParser::query_usn_journal_data() {
   end_usn_ = journal_data.NextUsn;
 }
 
-void UsnParser::read_usn_records_to_buffer(
+std::size_t UsnParser::read_usn_records_to_buffer(
     std::int64_t begin,
-    std::vector<std::byte>& buffer) const {
+    std::byte* buffer,
+    std::size_t capacity) const {
   UsnReason const read_reason = UsnReason::DataOverwrite | UsnReason::DataExtend |
                                 UsnReason::DataTruncation |
                                 UsnReason::FileCreate | UsnReason::FileDelete |
@@ -172,8 +173,8 @@ void UsnParser::read_usn_records_to_buffer(
          FSCTL_READ_USN_JOURNAL,
          &read_usn_data,
          sizeof(read_usn_data),
-         buffer.data(),
-         static_cast<DWORD>(buffer.size()),
+         buffer,
+         static_cast<DWORD>(capacity),
          &bytes_read,
          nullptr)) {
     DWORD const err = GetLastError();
@@ -184,7 +185,7 @@ void UsnParser::read_usn_records_to_buffer(
     }
     BOOST_THROW_EXCEPTION(std::runtime_error("FSCTL_READ_USN_JOURNAL failed"));
   }
-  buffer.resize(bytes_read);
+  return bytes_read;
 }
 
 namespace {
@@ -215,43 +216,43 @@ UsnReader::UsnReader(UsnParser const& parser)
 UsnReader::UsnReader(UsnParser const& parser, std::int64_t begin, std::int64_t end)
     : parser_(&parser)
     , end_(end)
-    , next_read_(begin) {
+    , next_read_(begin)
+    , usn_buffer_(std::make_unique_for_overwrite<std::byte[]>(kBufferSize)) {
   BOOST_ASSERT(parser.is_open());
-  usn_buffer_.reserve(4 * 1024 * 1024);
-  cursor_ = usn_buffer_.end();
 }
 
 UsnReader::ReadOpStatus UsnReader::read(std::vector<UsnRecord>& dest) {
   BOOST_ASSERT(dest.size() != dest.capacity());
   while(true) {
-    if(cursor_ >= usn_buffer_.end()) {
+    if(cursor_ >= buffer_size_) {
       if(next_read_ >= end_) {
         return ReadOpStatus::Finished;
       }
-      usn_buffer_.resize(usn_buffer_.capacity());
-      parser_->read_usn_records_to_buffer(next_read_, usn_buffer_);
-      if(usn_buffer_.size() < sizeof(USN)) {
+      buffer_size_ = parser_->read_usn_records_to_buffer(
+          next_read_,
+          usn_buffer_.get(),
+          kBufferSize);
+      if(buffer_size_ < sizeof(USN)) {
         next_read_ = end_;
-        cursor_ = usn_buffer_.end();
+        cursor_ = buffer_size_;
         return ReadOpStatus::Finished;
       }
-      cursor_ = usn_buffer_.begin();
-      USN const next_start_id = *reinterpret_cast<USN const*>(usn_buffer_.data());
-      if(next_start_id <= next_read_ && usn_buffer_.size() == sizeof(USN)) {
+      cursor_ = 0;
+      USN const next_start_id = *reinterpret_cast<USN const*>(usn_buffer_.get());
+      if(next_start_id <= next_read_ && buffer_size_ == sizeof(USN)) {
         next_read_ = end_;
-        cursor_ = usn_buffer_.end();
+        cursor_ = buffer_size_;
         return ReadOpStatus::Finished;
       }
       next_read_ = std::min(end_, next_start_id);
       cursor_ += sizeof(USN);
     }
 
-    auto const buffer_end = usn_buffer_.end();
-    while(cursor_ < buffer_end) {
+    while(cursor_ < buffer_size_) {
       auto const* record = reinterpret_cast<USN_RECORD_V2 const*>(
-          std::addressof(*cursor_));
+          usn_buffer_.get() + cursor_);
       if(record->RecordLength == 0 || record->Usn >= end_) {
-        cursor_ = buffer_end;
+        cursor_ = buffer_size_;
         next_read_ = end_;
         return ReadOpStatus::Finished;
       }
@@ -268,13 +269,13 @@ UsnReader::ReadOpStatus UsnReader::read(std::vector<UsnRecord>& dest) {
 void UsnReader::seek(std::int64_t pos) {
   BOOST_ASSERT(pos <= end_);
   next_read_ = pos;
-  cursor_ = usn_buffer_.end();
+  cursor_ = buffer_size_;
 }
 
 std::int64_t UsnReader::next_read() const {
-  if(cursor_ < usn_buffer_.end()) {
+  if(cursor_ < buffer_size_) {
     auto const* record = reinterpret_cast<USN_RECORD_V2 const*>(
-        std::addressof(*cursor_));
+        usn_buffer_.get() + cursor_);
     return record->Usn;
   }
   return next_read_;

@@ -342,10 +342,6 @@ void populate_stats(
     return;
   }
 
-  if(!win_path_exists(rec.path)) {
-    return;
-  }
-
   try {
     fsdb::RecordProperties const props = stat_tool.stat(rec.path);
     if(want_size) {
@@ -442,6 +438,11 @@ class SimpleDirResolver {
     return resolved;
   }
 
+  std::unordered_map<std::uint64_t, std::optional<std::string>> const& cache()
+      const {
+    return cache_;
+  }
+
  private:
   HANDLE volume_handle_;
   std::string dos_root_;
@@ -475,9 +476,12 @@ class HistoricalDirTracker {
   HistoricalDirTracker(
       HANDLE volume_handle,
       std::string dos_root,
-      std::unordered_map<std::uint64_t, ItemSummary> const& summaries)
+      std::unordered_map<std::uint64_t, ItemSummary> const& summaries,
+      std::unordered_map<std::uint64_t, std::optional<std::string>> const&
+          pre_resolved)
       : volume_handle_(volume_handle)
-      , dos_root_(std::move(dos_root)) {
+      , dos_root_(std::move(dos_root))
+      , pre_resolved_(pre_resolved) {
     for(auto const& [id, s] : summaries) {
       if(!s.is_directory) {
         continue;
@@ -489,7 +493,7 @@ class HistoricalDirTracker {
       // An untouched subdirectory can only change path during the batch if one
       // of its pre-existing, surviving ancestors was renamed in the batch.
       if(s.existed_at_start && !s.deleted && s.saw_rename) {
-        if(auto disk_path = open_dir_path_by_id(volume_handle_, id)) {
+        if(auto disk_path = resolve_disk_path(id)) {
           std::string norm = normalise_win_path(*disk_path);
           renamed_anchors_.push_back({id, std::move(*disk_path), std::move(norm)});
         }
@@ -584,6 +588,14 @@ class HistoricalDirTracker {
     std::string rel_or_full_path;
   };
 
+  std::optional<std::string> resolve_disk_path(std::uint64_t dir_file_id) const {
+    if(auto const it = pre_resolved_.find(dir_file_id);
+       it != pre_resolved_.end()) {
+      return it->second;
+    }
+    return open_dir_path_by_id(volume_handle_, dir_file_id);
+  }
+
   StaticEntry const& lookup_static(std::uint64_t dir_file_id) {
     auto const cached = static_cache_.find(dir_file_id);
     if(cached != static_cache_.end()) {
@@ -591,7 +603,7 @@ class HistoricalDirTracker {
     }
 
     StaticEntry entry;
-    if(auto disk_path = open_dir_path_by_id(volume_handle_, dir_file_id)) {
+    if(auto disk_path = resolve_disk_path(dir_file_id)) {
       std::string const norm = normalise_win_path(*disk_path);
       bool matched = false;
       for(Anchor const& anchor : renamed_anchors_) {
@@ -623,6 +635,8 @@ class HistoricalDirTracker {
 
   HANDLE volume_handle_;
   std::string dos_root_;
+  std::unordered_map<std::uint64_t, std::optional<std::string>> const&
+      pre_resolved_;
   std::unordered_set<std::uint64_t> active_dirs_;
   std::unordered_map<std::uint64_t, DirLoc> live_dirs_;
   std::vector<Anchor> renamed_anchors_;
@@ -652,6 +666,8 @@ void append_volume_changes(
     HANDLE volume_handle,
     std::string const& dos_root,
     std::vector<ntfs::UsnRecord> const& raw_records,
+    std::unordered_map<std::uint64_t, std::optional<std::string>> const&
+        pre_resolved,
     WatchedRoots const& watched,
     RequestChangesSince const& request,
     fsdb::PathStat const& stat_tool,
@@ -696,7 +712,11 @@ void append_volume_changes(
     }
   }
 
-  HistoricalDirTracker tracker(volume_handle, dos_root, summaries);
+  HistoricalDirTracker tracker(
+      volume_handle,
+      dos_root,
+      summaries,
+      pre_resolved);
 
   // Shadow set of file_ids currently present in fsdb as Phase 1 replays
   // deletes and renames of pre-existing records in chronological USN order.
@@ -1286,6 +1306,7 @@ class FsChangeReader::Impl {
           vol.parser.volume().handle(),
           vol.dos_root,
           raw_records,
+          pre_resolver.cache(),
           watched,
           request,
           stat_tool,

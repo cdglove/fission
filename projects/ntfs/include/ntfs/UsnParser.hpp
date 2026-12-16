@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -164,7 +165,10 @@ class UsnParser {
 
  private:
   friend class UsnReader;
-  void read_usn_records_to_buffer(std::int64_t begin, std::vector<std::byte>& buffer) const;
+  std::size_t read_usn_records_to_buffer(
+      std::int64_t begin,
+      std::byte* buffer,
+      std::size_t capacity) const;
   void query_usn_journal_data();
 
   Volume volume_;
@@ -187,11 +191,14 @@ class UsnReader {
   std::int64_t next_read() const;
 
  private:
+  static constexpr std::size_t kBufferSize = 64 * 1024;
+
   UsnParser const* parser_ = nullptr;
   std::int64_t end_ = 0;
   std::int64_t next_read_ = 0;
-  std::vector<std::byte> usn_buffer_;
-  std::vector<std::byte>::const_iterator cursor_;
+  std::unique_ptr<std::byte[]> usn_buffer_;
+  std::size_t buffer_size_ = 0;
+  std::size_t cursor_ = 0;
 };
 
 } // namespace ntfs
