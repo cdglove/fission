@@ -84,7 +84,9 @@ endif()
 
 # Handle both msvc and clang-cl
 if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT MATCHES "MSVC")
-  add_compile_options(/EHsc)
+  # /Zc:__cplusplus makes MSVC report the active C++ standard instead of 199711L
+  # (needed by Boost.STLInterfaces and other libraries checking __cplusplus).
+  add_compile_options(/EHsc $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
 endif()
 
 # Drop unused functions/data and strip local symbols in Release builds.
