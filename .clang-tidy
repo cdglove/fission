@@ -21,7 +21,7 @@
 #     arrays.
 #   bugprone-unchecked-optional-access: doesn't follow invariants or
 #     BOOST_REQUIRE; all 40 findings when it was added were of those.
-#   bugprone-signed-bitwise: C APIs such as mmap, FSEvents and wxWidgets
+#   bugprone-signed-bitwise: C APIs such as mmap, FSEvents and Win32/GTK
 #     define their flags as signed ints.
 #   bugprone-random-generator-seed: tests seed deterministically.
 #   misc-const-correctness: makes every local that isn't changed const,
@@ -41,7 +41,7 @@
 #     -Wconditional-uninitialized follow the control flow instead, and the
 #     build turns them on for this repository's code.
 #   misc-multiple-inheritance, misc-override-with-different-visibility:
-#     wxWidgets and std::streambuf are used this way.
+#     std::streambuf and some platform C APIs are used this way.
 #   readability-convert-member-functions-to-static: makes a member function
 #     static when it doesn't use this, even where it's part of the object's
 #     interface, and calls through an object then access a static member

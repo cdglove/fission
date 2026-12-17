@@ -13,5 +13,5 @@
 // limitations under the License.
 
 // Explorer uses the first icon alphabetically, so put this first.
-aaaaaaaa ICON "../../fission-wx/assets/icons/app/fission.ico"
-DefaultTitleBar ICON "../../fission-wx/assets/icons/app/fission.ico"
+aaaaaaaa ICON "../../fission-ui-common/assets/icons/app/fission.ico"
+DefaultTitleBar ICON "../../fission-ui-common/assets/icons/app/fission.ico"

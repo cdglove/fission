@@ -18,8 +18,8 @@ set(CMAKE_INSTALL_PREFIX "${CMAKE_SOURCE_DIR}/_install")
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_OBJCXX_STANDARD 23)
 # Nothing here uses C++20 modules. Without this, CMake runs a dependency scan
-# before compiling each file of targets that require CMake 3.28 policies, such
-# as wxWidgets, and the scans can't be cached.
+# before compiling each file of targets that require CMake 3.28 policies, and
+# the scans can't be cached.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(FETCHCONTENT_QUIET FALSE)
 
@@ -55,7 +55,6 @@ add_compile_definitions(
   $<$<BOOL:${WIN32}>:NOMINMAX>)
 
 option(FISSION_DISABLE_SANITIZERS OFF)
-option(FISSION_BUILD_WX "Build the wxWidgets application, fission-wx" ON)
 if(NOT FISSION_DISABLE_SANITIZERS)
   # Only add sanitizers for C and CXX, and only in Debug mode
   add_compile_options(
@@ -175,16 +174,6 @@ FetchContent_Declare(
   GIT_REPOSITORY https://github.com/cdglove/daily.git
   GIT_TAG 55fdb52c8233036a4e31d10265d7d5f0f80a0206)
 
-include(build/wxwidgets.cmake)
-FetchContent_Declare(
-  wxWidgets
-  SYSTEM
-  OVERRIDE_FIND_PACKAGE
-  EXCLUDE_FROM_ALL
-  URL https://github.com/wxWidgets/wxWidgets/releases/download/v3.4.0/wxWidgets-3.4.0.tar.bz2
-  URL_HASH SHA256=e23668b201f7be4379db70006e307414657a1739300c3720f5915947533031f9
-  USES_TERMINAL_DOWNLOAD TRUE)
-
 # -----------------------------------------------------------------------------
 enable_testing()
 add_subdirectory(projects/fission-common)
@@ -194,9 +183,6 @@ endif()
 add_subdirectory(projects/fsdb)
 add_subdirectory(projects/fission-daemon)
 add_subdirectory(projects/fission-ui-common)
-if(FISSION_BUILD_WX)
-  add_subdirectory(projects/fission-wx)
-endif()
 if(APPLE)
   add_subdirectory(projects/fission-macos)
 elseif(WIN32)

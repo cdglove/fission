@@ -45,7 +45,7 @@ jobs:
         run: |
           if ($IsLinux) {
             sudo apt-get update
-            sudo apt-get install -y libgtk-3-dev libgtk-4-dev
+            sudo apt-get install -y libgtk-4-dev
           } elseif ($IsMacOS) {
             
           } else {
@@ -58,12 +58,10 @@ jobs:
           -G Ninja
           -DOPENSSL_NO_ASM=ON 
           ${{ runner.os == 'Windows' && '-DFISSION_DISABLE_SANITIZERS=ON' || '' }}
-          ${{ runner.os != 'Linux' && '-DFISSION_BUILD_WX=OFF' || '' }}
           -DCMAKE_BUILD_TYPE=Debug 
           -DCMAKE_C_COMPILER_LAUNCHER=${{ matrix.cache_tool }} 
           -DCMAKE_CXX_COMPILER_LAUNCHER=${{ matrix.cache_tool }}
           -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
-          -DwxBUILD_PRECOMP=OFF
 
       - name: Build
         run: cmake --build build
@@ -92,7 +90,9 @@ jobs:
           name: fission-${{ matrix.os }}-${{ github.sha }}
           retention-days: 7
           path: |
-            build/projects/fission-wx/fission-wx*
+            build/projects/fission-macos/fission.app/**
+            build/projects/fission-win32/fission.exe
+            build/projects/fission-gtk/fission
             build/projects/fission-cli/fission-cli*
             build/projects/fission-daemon/fission-daemon*
             !build/projects/utilities/*

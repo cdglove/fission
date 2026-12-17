@@ -72,7 +72,7 @@ target_link_libraries(
          "-framework UniformTypeIdentifiers")
 
 set(APP_ICON_ICNS
-    "${CMAKE_SOURCE_DIR}/projects/fission-wx/assets/icons/app/fission.icns")
+    "${CMAKE_SOURCE_DIR}/projects/fission-ui-common/assets/icons/app/fission.icns")
 target_sources(fission PRIVATE "${APP_ICON_ICNS}")
 set_source_files_properties("${APP_ICON_ICNS}"
                             PROPERTIES MACOSX_PACKAGE_LOCATION Resources)

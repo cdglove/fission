@@ -69,7 +69,7 @@ target_link_libraries(
          PkgConfig::GTK4)
 
 include(GNUInstallDirs)
-set(APP_ICON_DIR "${CMAKE_SOURCE_DIR}/projects/fission-wx/assets/icons/app")
+set(APP_ICON_DIR "${CMAKE_SOURCE_DIR}/projects/fission-ui-common/assets/icons/app")
 foreach(SIZE 16 22 24 32 48 64 128 256 512)
   install(
     FILES "${APP_ICON_DIR}/png/fission-${SIZE}.png"

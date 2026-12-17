@@ -242,7 +242,7 @@ void RecordViewCache::OnCacheHint(long cache_from, long cache_to) {
   auto const reader = db_->reader();
   auto&& view = view_->get(reader);
 
-  // Cache to is inclusive from wxWidgets, so make it exclusive.
+  // cache_to is inclusive, so make it exclusive.
   cache_to += 1;
 
   auto const request_size = cache_to - cache_from;

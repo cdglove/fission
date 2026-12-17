@@ -58,14 +58,11 @@ jobs:
             choco install nasm
           }
 
-      # The wxWidgets application is left out of releases. This also means
-      # wxWidgets isn't downloaded or built.
       - name: Configure CMake
         run: >
           cmake -B build -S .
           -G Ninja
           -DOPENSSL_NO_ASM=ON
-          -DFISSION_BUILD_WX=OFF
           ${{ runner.os == 'Windows' && '-DFISSION_DISABLE_SANITIZERS=ON' || '' }}
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER_LAUNCHER=${{ matrix.cache_tool }}
