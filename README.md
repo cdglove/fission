@@ -57,8 +57,7 @@ Fission is two programs:
   drives you choose, loads the database into memory, and keeps it up to date by
   asking the daemon for changes every second. Searching happens in memory, so
   results appear as you type. There's a native interface for each platform
-  (Cocoa on macOS, Win32 on Windows and GTK 4 on Linux), plus a portable
-  wxWidgets one, **fission-wx**.
+  (Cocoa on macOS, Win32 on Windows and GTK 4 on Linux).
 - **fission-daemon** runs in the background as a system service, with the rights
   to read every drive. It scans drives into a database file on request, and
   reports what has changed on them since a given point.
@@ -81,7 +80,6 @@ time.
 | [fission-macos](projects/fission-macos)    | The native macOS application                                                                                    |
 | [fission-win32](projects/fission-win32)    | The native Windows application                                                                                  |
 | [fission-gtk](projects/fission-gtk)        | The native Linux application, built with GTK 4                                                                  |
-| [fission-wx](projects/fission-wx)          | The cross-platform application, built with wxWidgets                                                            |
 | [fission-cli](projects/fission-cli)        | A command-line tool that scans a path and searches it, for testing fsdb                                         |
 | [fission-common](projects/fission-common)  | Logging and assertion handling shared by the programs                                                           |
 | [ntfs](projects/ntfs/README.md)            | Reads NTFS volumes directly on Windows: the MFT and the USN change journal                                      |
@@ -90,15 +88,15 @@ time.
 
 ## Building
 
-You need CMake 3.28 or later, Ninja, and a C++20 compiler: Apple Clang on macOS,
-GCC or Clang on Linux, or Visual Studio 2022 on Windows. CMake downloads the
-other dependencies (Boost, wxWidgets, Abseil, Google Benchmark and
+You need CMake 3.28 or later, Ninja, and a C++23 compiler: Apple Clang on macOS,
+GCC or Clang on Linux, or Visual Studio 2022/2026 on Windows. CMake downloads the
+other dependencies (Boost, Abseil, Google Benchmark and
 [daily](https://github.com/cdglove/daily)) when it configures the build.
 
-On Linux, wxWidgets needs GTK 3 and the native interface needs GTK 4:
+On Linux, the native interface needs GTK 4:
 
 ```sh
-sudo apt-get install libgtk-3-dev libgtk-4-dev
+sudo apt-get install libgtk-4-dev
 ```
 
 On Windows, build from a Visual Studio developer prompt, with
@@ -114,9 +112,6 @@ ctest --test-dir build
 
 Debug builds use AddressSanitizer. Add `-DFISSION_DISABLE_SANITIZERS=ON` to
 build without it, which Windows needs.
-
-Add `-DFISSION_BUILD_WX=OFF` to skip the wxWidgets application, which also
-avoids downloading and building wxWidgets.
 
 ## Running
 
@@ -134,10 +129,12 @@ administrator rights:
 
 The same directory has scripts to stop, restart and remove the service.
 
-Then run `fission` (or `fission-wx`) from `_install/`. The first time, it scans your internal
+Then run `fission` from `_install/`. The first time, it scans your internal
 drives, which can take a few minutes. Choose drives, and what to index about
 each file, under View > Options. The database is saved as `fission.db` in the
-directory Fission runs from.
+platform application data directory (`~/Library/Application Support/Fission/` on
+macOS, `%LOCALAPPDATA%\Fission\` on Windows, and `~/.local/share/Fission/` on
+Linux).
 
 ## Licence
 
