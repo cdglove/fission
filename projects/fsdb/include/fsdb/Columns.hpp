@@ -92,13 +92,11 @@ class Columns {
   // the order of the constants.
   class iterator
       : public boost::stl_interfaces::iterator_interface<
-            iterator,
             std::bidirectional_iterator_tag,
             RecordAttribute,
             RecordAttribute const&,
             RecordAttribute const*> {
     using base_type = boost::stl_interfaces::iterator_interface<
-        iterator,
         std::bidirectional_iterator_tag,
         RecordAttribute,
         RecordAttribute const&,

@@ -41,10 +41,6 @@ add_compile_definitions(
   BOOST_TEST_TOOLS_DEBUGGABLE
   BOOST_THREAD_VERSION=5
   BOOST_SCOPE_EXIT_CONFIG_USE_LAMBDAS # BOOST_SCOPE_EXIT bodies are lambdas
-  # Boost.STLInterfaces switches inline namespace from v2 (CRTP) to v3 (deduced
-  # this) in C++23, which changes the template parameter list used by fsdb and
-  # daily.
-  BOOST_STL_INTERFACES_DISABLE_DEDUCED_THIS
   $<$<CONFIG:Debug>:BOOST_ENABLE_ASSERT_HANDLER> # Enabled asserts in debug
                                                  # builds
   $<$<CONFIG:RelWithDebInfo>:BOOST_ENABLE_ASSERT_HANDLER> # Enabled asserts in
@@ -172,7 +168,7 @@ FetchContent_Declare(
   OVERRIDE_FIND_PACKAGE
   EXCLUDE_FROM_ALL
   GIT_REPOSITORY https://github.com/cdglove/daily.git
-  GIT_TAG 55fdb52c8233036a4e31d10265d7d5f0f80a0206)
+  GIT_TAG f31890a8373729bc2e3fd8348641fd4dd27ba8e9)
 
 # -----------------------------------------------------------------------------
 enable_testing()

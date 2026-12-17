@@ -103,7 +103,6 @@ class GoodrichTree
   template <bool IsConst>
   class iterator_impl
       : public boost::stl_interfaces::iterator_interface<
-            iterator_impl<IsConst>,
             std::random_access_iterator_tag,
             T,
             std::conditional_t<IsConst, T const&, T&>,
