@@ -34,6 +34,10 @@ namespace fission::ui {
 // the time it takes.
 inline constexpr long kMaxRestoredSelection = 1000;
 
+// Dragging more selected rows than this out of the virtual list is skipped so
+// an accidental select-all drag doesn't stall the UI.
+inline constexpr long kMaxDragItems = 1000;
+
 // Where the list scrolls to when its view is replaced.
 enum class RecordListScrollTo {
   // The record that was at the top stays there, if it's in the view.

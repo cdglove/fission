@@ -16,6 +16,7 @@
 #include <windows.h>
 
 #include <commctrl.h>
+#include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -56,6 +57,7 @@ using fission::ui::ComputeSelectionStats;
 using fission::ui::ComputeUpdatedPositions;
 using fission::ui::FormatByteSize;
 using fission::ui::FormatTime;
+using fission::ui::kMaxDragItems;
 using fission::ui::kMaxRestoredSelection;
 using fission::ui::ShownPositions;
 using fission::ui::ShownRows;
@@ -66,6 +68,61 @@ using fission::win32::UnscaleDip;
 using fission::win32::Utf8ToWide;
 
 constexpr UINT_PTR kSubclassId = 1;
+
+class DropSource final : public IDropSource {
+ public:
+  explicit DropSource(DWORD drag_button)
+      : drag_button_(drag_button) {
+  }
+
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+    if(!ppv) {
+      return E_POINTER;
+    }
+    if(riid == IID_IUnknown || riid == IID_IDropSource) {
+      *ppv = static_cast<IDropSource*>(this);
+      AddRef();
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() override {
+    return ref_count_.fetch_add(1, std::memory_order_relaxed) + 1;
+  }
+
+  ULONG STDMETHODCALLTYPE Release() override {
+    ULONG const count = ref_count_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+    if(count == 0) {
+      delete this;
+    }
+    return count;
+  }
+
+  HRESULT STDMETHODCALLTYPE
+  QueryContinueDrag(BOOL escape_pressed, DWORD key_state) override {
+    if(escape_pressed) {
+      return DRAGDROP_S_CANCEL;
+    }
+    DWORD const other_button = (drag_button_ == MK_LBUTTON) ? MK_RBUTTON : MK_LBUTTON;
+    if((key_state & other_button) != 0) {
+      return DRAGDROP_S_CANCEL;
+    }
+    if((key_state & drag_button_) == 0) {
+      return DRAGDROP_S_DROP;
+    }
+    return S_OK;
+  }
+
+  HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD /*effect*/) override {
+    return DRAGDROP_S_USEDEFAULTCURSORS;
+  }
+
+ private:
+  std::atomic<ULONG> ref_count_{1};
+  DWORD drag_button_ = MK_LBUTTON;
+};
 
 enum ContextMenuId : UINT {
   kCmQueryFirst = 1,
@@ -424,6 +481,16 @@ class RecordListView::Impl {
           }
           return true;
         }
+        case LVN_BEGINDRAG: {
+          auto const* lv = reinterpret_cast<NMLISTVIEW*>(nmhdr);
+          OnBeginDrag(lv->iItem, MK_LBUTTON, lv->ptAction);
+          return true;
+        }
+        case LVN_BEGINRDRAG: {
+          auto const* lv = reinterpret_cast<NMLISTVIEW*>(nmhdr);
+          OnBeginDrag(lv->iItem, MK_RBUTTON, lv->ptAction);
+          return true;
+        }
         case NM_DBLCLK: {
           auto const* act = reinterpret_cast<NMITEMACTIVATE*>(nmhdr);
           if(act->iItem >= 0 && static_cast<std::size_t>(act->iItem) < row_count_) {
@@ -771,6 +838,93 @@ class RecordListView::Impl {
       updated.set_visible(attr, !updated.is_visible(attr));
       ChangeColumnLayout(updated);
     }
+  }
+
+  void OnBeginDrag(int item, DWORD drag_button, POINT drag_pt) {
+    if(item < 0 || static_cast<std::size_t>(item) >= row_count_) {
+      return;
+    }
+
+    std::vector<int> rows;
+    if(ListView_GetItemState(hwnd_, item, LVIS_SELECTED) == 0) {
+      ListView_SetItemState(hwnd_, -1, 0, LVIS_SELECTED);
+      ListView_SetItemState(hwnd_, item, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+      rows.push_back(item);
+    }
+    else {
+      int const selected_count = static_cast<int>(ListView_GetSelectedCount(hwnd_));
+      if(selected_count <= 0 || selected_count > kMaxDragItems) {
+        return;
+      }
+      rows.reserve(static_cast<std::size_t>(selected_count));
+      for(int selected = ListView_GetNextItem(hwnd_, -1, LVNI_SELECTED);
+          selected != -1;
+          selected = ListView_GetNextItem(hwnd_, selected, LVNI_SELECTED)) {
+        rows.push_back(selected);
+      }
+    }
+
+    std::vector<ComHeapPtr<struct _ITEMIDLIST>> pidls;
+    pidls.reserve(rows.size());
+    for(int const row : rows) {
+      auto const row_data = cache_.GetRow(row);
+      ComHeapPtr<struct _ITEMIDLIST> ptr;
+      if(SUCCEEDED(SHParseDisplayName(
+             row_data.full_path().native().c_str(),
+             nullptr,
+             addr(&ptr),
+             0,
+             nullptr)) &&
+         ptr) {
+        pidls.emplace_back(std::move(ptr));
+      }
+    }
+    if(pidls.empty()) {
+      return;
+    }
+
+    std::vector<LPCITEMIDLIST> raw_pidls;
+    raw_pidls.reserve(pidls.size());
+    for(auto const& pidl : pidls) {
+      raw_pidls.push_back(pidl.get());
+    }
+
+    ComPtr<IShellItemArray> items;
+    if(FAILED(SHCreateShellItemArrayFromIDLists(
+           static_cast<UINT>(raw_pidls.size()),
+           raw_pidls.data(),
+           addr(&items))) ||
+       !items) {
+      return;
+    }
+
+    ComPtr<IDataObject> data_object;
+    if(FAILED(items->BindToHandler(
+           nullptr,
+           BHID_DataObject,
+           BOOST_IID_PPV_ARGS(&data_object))) ||
+       !data_object) {
+      return;
+    }
+
+    ComPtr<IDragSourceHelper> drag_helper;
+    if(SUCCEEDED(CoCreateInstance(
+           CLSID_DragDropHelper,
+           nullptr,
+           CLSCTX_INPROC_SERVER,
+           BOOST_IID_PPV_ARGS(&drag_helper))) &&
+       drag_helper) {
+      drag_helper->InitializeFromWindow(hwnd_, &drag_pt, data_object.get());
+    }
+
+    // DoDragDrop runs a nested message loop; keep drop_source alive across it.
+    ComPtr<IDropSource> drop_source(new DropSource(drag_button), false);
+    DWORD effect = DROPEFFECT_NONE;
+    DoDragDrop(
+        data_object.get(),
+        drop_source.get(),
+        DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
+        &effect);
   }
 
   void OnContextMenu(POINT screen_pt) {

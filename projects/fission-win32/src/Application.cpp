@@ -16,7 +16,7 @@
 #include <windows.h>
 
 #include <commctrl.h>
-#include <objbase.h>
+#include <ole2.h>
 #include <shellapi.h>
 
 #include <memory>
@@ -35,9 +35,7 @@ class Application::Impl {
   int Run(int show_cmd) {
     fission::ui::MemoryCategoryScope const scope(fission::ui::MemoryCategory::Ui);
 
-    HRESULT const com_hr = CoInitializeEx(
-        nullptr,
-        COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    HRESULT const ole_hr = OleInitialize(nullptr);
 
     INITCOMMONCONTROLSEX icc = {};
     icc.dwSize = sizeof(icc);
@@ -69,8 +67,8 @@ class Application::Impl {
       }
     }
 
-    if(SUCCEEDED(com_hr)) {
-      CoUninitialize();
+    if(SUCCEEDED(ole_hr)) {
+      OleUninitialize();
     }
     return 0;
   }

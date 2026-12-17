@@ -135,6 +135,7 @@ using fission::ui::ComputeSelectionStats;
 using fission::ui::ComputeUpdatedPositions;
 using fission::ui::FormatByteSize;
 using fission::ui::FormatTime;
+using fission::ui::kMaxDragItems;
 using fission::ui::kMaxRestoredSelection;
 using fission::ui::ShownPositions;
 using fission::ui::ShownRows;
@@ -287,6 +288,31 @@ class RecordListView::Impl {
         }),
         this);
     gtk_widget_add_controller(column_view_, GTK_EVENT_CONTROLLER(row_rclick));
+
+    // Drag source in bubble phase so row selection and column header
+    // reordering/resizing still run first.
+    GtkDragSource* drag_source = gtk_drag_source_new();
+    gtk_drag_source_set_actions(
+        drag_source,
+        static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE | GDK_ACTION_LINK));
+    g_signal_connect(
+        drag_source,
+        "prepare",
+        G_CALLBACK(+[](GtkDragSource* /*source*/,
+                       gdouble x,
+                       gdouble y,
+                       gpointer data) -> GdkContentProvider* {
+          return static_cast<Impl*>(data)->OnDragPrepare(x, y);
+        }),
+        this);
+    g_signal_connect(
+        drag_source,
+        "drag-begin",
+        G_CALLBACK(+[](GtkDragSource* source, GdkDrag* /*drag*/, gpointer data) {
+          static_cast<Impl*>(data)->OnDragBegin(source);
+        }),
+        this);
+    gtk_widget_add_controller(column_view_, GTK_EVENT_CONTROLLER(drag_source));
 
     scrolled_window_ = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(
@@ -937,6 +963,89 @@ class RecordListView::Impl {
     return false;
   }
 
+  bool IsRowAt(gdouble x, gdouble y) const {
+    GtkWidget* picked = gtk_widget_pick(column_view_, x, y, GTK_PICK_DEFAULT);
+    for(GtkWidget* w = picked; w && w != column_view_;
+        w = gtk_widget_get_parent(w)) {
+      char const* css_name = gtk_widget_get_css_name(w);
+      if(css_name && std::strcmp(css_name, "row") == 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  GdkContentProvider* OnDragPrepare(gdouble x, gdouble y) {
+    if(!db_ || !view_ || IsHeaderAt(x, y) || !IsRowAt(x, y)) {
+      return nullptr;
+    }
+    GtkBitset* bitset = gtk_selection_model_get_selection(
+        GTK_SELECTION_MODEL(selection_));
+    if(!bitset) {
+      return nullptr;
+    }
+    guint64 const count = gtk_bitset_get_size(bitset);
+    if(count == 0 || count > static_cast<guint64>(kMaxDragItems)) {
+      gtk_bitset_unref(bitset);
+      return nullptr;
+    }
+
+    GSList* files = nullptr;
+    bool first = true;
+    drag_icon_is_dir_ = false;
+    GtkBitsetIter iter;
+    guint idx = 0;
+    if(gtk_bitset_iter_init_first(&iter, bitset, &idx)) {
+      do {
+        if(idx < row_count_) {
+          auto const row_data = cache_.GetRow(static_cast<long>(idx));
+          boost::filesystem::path const full_path = row_data.full_path();
+          if(!full_path.empty()) {
+            if(first) {
+              drag_icon_is_dir_ = row_data.record.is_directory();
+              first = false;
+            }
+            files = g_slist_prepend(files, g_file_new_for_path(full_path.c_str()));
+          }
+        }
+      } while(gtk_bitset_iter_next(&iter, &idx));
+    }
+    gtk_bitset_unref(bitset);
+    if(!files) {
+      return nullptr;
+    }
+
+    files = g_slist_reverse(files);
+    GdkFileList* file_list = gdk_file_list_new_from_list(files);
+    g_slist_free_full(files, g_object_unref);
+
+    GdkContentProvider* provider = gdk_content_provider_new_typed(
+        GDK_TYPE_FILE_LIST,
+        file_list);
+    g_boxed_free(GDK_TYPE_FILE_LIST, file_list);
+    return provider;
+  }
+
+  void OnDragBegin(GtkDragSource* source) const {
+    GIcon* icon = drag_icon_is_dir_ ? folder_icon_ : generic_file_icon_;
+    if(!icon) {
+      return;
+    }
+    GtkIconTheme* theme = gtk_icon_theme_get_for_display(
+        gtk_widget_get_display(column_view_));
+    GtkIconPaintable* paintable = gtk_icon_theme_lookup_by_gicon(
+        theme,
+        icon,
+        32,
+        gtk_widget_get_scale_factor(column_view_),
+        gtk_widget_get_direction(column_view_),
+        GTK_ICON_LOOKUP_NONE);
+    if(paintable) {
+      gtk_drag_source_set_icon(source, GDK_PAINTABLE(paintable), 16, 16);
+      g_object_unref(paintable);
+    }
+  }
+
   void OnHeaderRightClick(GtkGestureClick* gesture, gdouble x, gdouble y) {
     if(!IsHeaderAt(x, y)) {
       return;
@@ -1149,6 +1258,7 @@ class RecordListView::Impl {
   bool updating_columns_ = false;
   bool updating_sort_ = false;
   bool updating_selection_ = false;
+  bool drag_icon_is_dir_ = false;
 
   guint cache_hint_idle_id_ = 0;
   std::vector<BoundCell> bound_items_;

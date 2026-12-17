@@ -50,6 +50,7 @@ using fission::ui::ComputeSelectionStats;
 using fission::ui::ComputeUpdatedPositions;
 using fission::ui::FormatByteSize;
 using fission::ui::FormatTime;
+using fission::ui::kMaxDragItems;
 using fission::ui::kMaxRestoredSelection;
 using fission::ui::ShownPositions;
 using fission::ui::ShownRows;
@@ -118,6 +119,11 @@ class RecordListView::Impl {
     table_view_.delegate = delegate_;
     table_view_.target = actions_.Make([this] { OnDoubleClickRow(); });
     table_view_.doubleAction = @selector(invoke:);
+    [table_view_ setDraggingSourceOperationMask:NSDragOperationCopy |
+                                                NSDragOperationMove |
+                                                NSDragOperationLink |
+                                                NSDragOperationGeneric
+                                       forLocal:NO];
 
     row_context_menu_ = [[NSMenu alloc] initWithTitle:@"RowActions"];
     row_context_menu_.delegate = delegate_;
@@ -482,6 +488,24 @@ class RecordListView::Impl {
     }
   }
 
+  id<NSPasteboardWriting> PasteboardWriterForRow(NSInteger row) {
+    if (row < 0 || static_cast<std::size_t>(row) >= row_count_) {
+      return nil;
+    }
+    NSIndexSet* selected = table_view_.selectedRowIndexes;
+    if ([selected containsIndex:static_cast<NSUInteger>(row)] &&
+        selected.count > static_cast<NSUInteger>(kMaxDragItems)) {
+      return nil;
+    }
+    auto const row_data = cache_.GetRow(static_cast<long>(row));
+    NSString* path = PathToNSString(row_data.full_path());
+    if (path.length == 0) {
+      return nil;
+    }
+    return [NSURL fileURLWithPath:path
+                      isDirectory:row_data.record.is_directory() ? YES : NO];
+  }
+
   void PopulateMenu(NSMenu* menu) {
     [menu removeAllItems];
     menu_actions_.Clear();
@@ -773,6 +797,11 @@ class RecordListView::Impl {
                    row:(NSInteger)row {
   (void)tableView;
   return impl_->CellFor(tableColumn, row);
+}
+- (id<NSPasteboardWriting>)tableView:(NSTableView*)tableView
+              pasteboardWriterForRow:(NSInteger)row {
+  (void)tableView;
+  return impl_->PasteboardWriterForRow(row);
 }
 - (void)tableView:(NSTableView*)tableView
     didClickTableColumn:(NSTableColumn*)tableColumn {
