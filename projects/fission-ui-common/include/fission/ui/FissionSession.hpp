@@ -78,6 +78,9 @@ class FissionSession {
   // Discover volumes, then load or create the database.
   void Start();
   void Shutdown();
+  // Rebuilds the database from scratch for the currently selected volumes.
+  // Ignored if a discovery, load, or scan is already in progress.
+  void Rescan();
   // Blocks until any changes that haven't been saved are written to the
   // database file. For use when exiting, after Shutdown.
   void SaveChanges();

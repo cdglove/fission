@@ -2260,4 +2260,22 @@ BOOST_FIXTURE_TEST_CASE(empty_preferred_mount_points_select_nothing, SessionFixt
   BOOST_TEST(session.GetSelectedVolumes().empty());
 }
 
+BOOST_FIXTURE_TEST_CASE(rescan_rebuilds_database, SessionFixture) {
+  start(make_test_database(kDirs, kFiles, true));
+  session.Rescan();
+
+  BOOST_TEST(log.logged("Rescanning"));
+  BOOST_REQUIRE(op.save_database.size() == 1u);
+  complete(op.save_database);
+  BOOST_REQUIRE(op.add_paths.size() == 1u);
+}
+
+BOOST_FIXTURE_TEST_CASE(rescan_ignored_while_scan_in_progress, SessionFixture) {
+  discover();
+  // Still loading; a manual rescan should not kick off a second concurrent scan.
+  session.Rescan();
+  BOOST_TEST(op.save_database.empty());
+  BOOST_TEST(op.add_paths.empty());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

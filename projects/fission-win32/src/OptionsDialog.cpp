@@ -52,6 +52,7 @@ enum ControlId : int {
   kIdCreDate = 204,
   kIdAccDate = 205,
   kIdFastSortBase = 210,
+  kIdRescanNow = 220,
   kIdResetColumns = 301,
   kIdSizeScale = 302,
 };
@@ -151,6 +152,10 @@ class OptionsDialog::Impl {
     return index_settings_;
   }
 
+  bool RescanRequested() const {
+    return rescan_requested_;
+  }
+
   bool ResetColumnsRequested() const {
     return reset_columns_;
   }
@@ -170,7 +175,7 @@ class OptionsDialog::Impl {
     accepted_ = false;
 
     int const width = ScaleDip(620, dpi_);
-    int const height = ScaleDip(430, dpi_);
+    int const height = ScaleDip(460, dpi_);
     int x = CW_USEDEFAULT;
     int y = CW_USEDEFAULT;
     if(parent_) {
@@ -321,6 +326,12 @@ class OptionsDialog::Impl {
         if(id == IDCANCEL) {
           accepted_ = false;
           done_ = true;
+          return 0;
+        }
+        if(id == kIdRescanNow) {
+          rescan_requested_ = true;
+          SetWindowTextW(rescan_button_, L"Index Will Be Rescanned");
+          EnableWindow(rescan_button_, FALSE);
           return 0;
         }
         if(id == kIdResetColumns) {
@@ -716,6 +727,26 @@ class OptionsDialog::Impl {
         nullptr);
     SendMessageW(indexes_note_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
 
+    rescan_button_ = CreateWindowExW(
+        0,
+        L"BUTTON",
+        L"Rescan Now",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        x_label,
+        y + ScaleDip(114, dpi_),
+        ScaleDip(170, dpi_),
+        ScaleDip(26, dpi_),
+        indexes_page_,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdRescanNow)),
+        inst,
+        nullptr);
+    SendMessageW(rescan_button_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    AddControlTooltip(
+        tooltip_,
+        rescan_button_,
+        L"Rebuild the index from scratch for the selected volumes when you "
+        L"press OK.");
+
     ApplyIndexSettingsToControls(index_settings_);
   }
 
@@ -965,6 +996,8 @@ class OptionsDialog::Impl {
   std::array<HWND, fission::ui::kFastSortAttributes.size()> fast_sort_boxes_{};
   HWND memory_estimate_label_ = nullptr;
   HWND indexes_note_ = nullptr;
+  HWND rescan_button_ = nullptr;
+  bool rescan_requested_ = false;
   fission::ui::IndexSettings index_settings_;
   std::uint64_t files_ = 0;
   std::uint64_t directories_ = 0;
@@ -1010,6 +1043,10 @@ void OptionsDialog::SetIndexSettings(
 
 fission::ui::IndexSettings OptionsDialog::GetIndexSettings() const {
   return impl_->GetIndexSettings();
+}
+
+bool OptionsDialog::RescanRequested() const {
+  return impl_->RescanRequested();
 }
 
 bool OptionsDialog::ResetColumnsRequested() const {

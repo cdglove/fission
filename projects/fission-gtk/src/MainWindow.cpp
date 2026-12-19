@@ -632,6 +632,9 @@ class MainWindow::Impl {
     if(options.ShowModal(window_)) {
       session_->SetSelectedVolumes(options.GetCheckedVolumes());
       session_->SetIndexSettings(options.GetIndexSettings());
+      if(options.RescanRequested()) {
+        session_->Rescan();
+      }
 
       if(options.ResetColumnsRequested()) {
         settings_.columns = fission::ui::RecordListLayout();

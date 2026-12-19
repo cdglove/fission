@@ -99,7 +99,7 @@ class OptionsDialog::Impl {
     delegate_->impl_ = this;
 
     panel_ = [[NSPanel alloc]
-        initWithContentRect:NSMakeRect(0, 0, 620, 420)
+        initWithContentRect:NSMakeRect(0, 0, 620, 450)
                   styleMask:NSWindowStyleMaskTitled |
                             NSWindowStyleMaskClosable |
                             NSWindowStyleMaskResizable
@@ -167,6 +167,10 @@ class OptionsDialog::Impl {
           fast_sort_boxes_[i].state == NSControlStateValueOn);
     }
     return s;
+  }
+
+  bool RescanRequested() const {
+    return rescan_requested_;
   }
 
   bool ResetColumnsRequested() const {
@@ -557,6 +561,21 @@ class OptionsDialog::Impl {
          "things and changing fast sorts doesn't.");
     [page addSubview:notes];
 
+    NSButton* rescan_button = [NSButton
+        buttonWithTitle:@"Rescan Now"
+                 target:actions_.Make([this](id sender) {
+                   rescan_requested_ = true;
+                   auto* btn = static_cast<NSButton*>(sender);
+                   btn.title = @"Index Will Be Rescanned";
+                   btn.enabled = NO;
+                 })
+                 action:@selector(invoke:)];
+    rescan_button.toolTip =
+        @"Rebuild the index from scratch for the selected volumes when you "
+         "press OK.";
+    rescan_button.translatesAutoresizingMaskIntoConstraints = NO;
+    [page addSubview:rescan_button];
+
     [NSLayoutConstraint activateConstraints:@[
       [grid.topAnchor constraintEqualToAnchor:page.topAnchor constant:14.0],
       [grid.leadingAnchor constraintEqualToAnchor:page.leadingAnchor
@@ -579,6 +598,11 @@ class OptionsDialog::Impl {
                                           constant:14.0],
       [notes.trailingAnchor constraintEqualToAnchor:page.trailingAnchor
                                            constant:-14.0],
+
+      [rescan_button.topAnchor constraintEqualToAnchor:notes.bottomAnchor
+                                              constant:12.0],
+      [rescan_button.leadingAnchor constraintEqualToAnchor:page.leadingAnchor
+                                                  constant:14.0],
     ]];
 
     ShowIndexSettings(fission::ui::IndexSettings());
@@ -720,6 +744,7 @@ class OptionsDialog::Impl {
   std::uint64_t directories_ = 0;
 
   // View tab
+  bool rescan_requested_ = false;
   bool reset_columns_ = false;
   NSPopUpButton* size_scale_popup_ = nil;
 };
@@ -769,6 +794,10 @@ void OptionsDialog::SetIndexSettings(
 
 fission::ui::IndexSettings OptionsDialog::GetIndexSettings() const {
   return impl_->GetIndexSettings();
+}
+
+bool OptionsDialog::RescanRequested() const {
+  return impl_->RescanRequested();
 }
 
 bool OptionsDialog::ResetColumnsRequested() const {

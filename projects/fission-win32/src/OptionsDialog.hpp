@@ -45,6 +45,7 @@ class OptionsDialog {
       std::uint64_t directories);
   fission::ui::IndexSettings GetIndexSettings() const;
 
+  bool RescanRequested() const;
   bool ResetColumnsRequested() const;
 
   void SetSizeScale(fission::ui::ByteSizeScale scale);

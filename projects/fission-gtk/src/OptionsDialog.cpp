@@ -103,6 +103,10 @@ class OptionsDialog::Impl {
     return index_settings_;
   }
 
+  bool RescanRequested() const {
+    return rescan_requested_;
+  }
+
   bool ResetColumnsRequested() const {
     return reset_columns_;
   }
@@ -454,6 +458,24 @@ class OptionsDialog::Impl {
     gtk_widget_add_css_class(notes, "dim-label");
     gtk_box_append(GTK_BOX(page), notes);
 
+    GtkWidget* rescan_btn = gtk_button_new_with_label("Rescan Now");
+    gtk_widget_set_halign(rescan_btn, GTK_ALIGN_START);
+    gtk_widget_set_tooltip_text(
+        rescan_btn,
+        "Rebuild the index from scratch for the selected volumes when you "
+        "press OK.");
+    g_signal_connect(
+        rescan_btn,
+        "clicked",
+        G_CALLBACK(+[](GtkButton* btn, gpointer d) {
+          auto* self = static_cast<Impl*>(d);
+          self->rescan_requested_ = true;
+          gtk_button_set_label(btn, "Index Will Be Rescanned");
+          gtk_widget_set_sensitive(GTK_WIDGET(btn), FALSE);
+        }),
+        this);
+    gtk_box_append(GTK_BOX(page), rescan_btn);
+
     ApplyIndexSettingsToControls(index_settings_);
     return page;
   }
@@ -606,6 +628,7 @@ class OptionsDialog::Impl {
   std::uint64_t directories_ = 0;
 
   // View
+  bool rescan_requested_ = false;
   bool reset_columns_ = false;
   GtkWidget* size_scale_dropdown_ = nullptr;
   ByteSizeScale size_scale_ = ByteSizeScale::Kibibytes;
@@ -640,6 +663,10 @@ void OptionsDialog::SetIndexSettings(
 
 fission::ui::IndexSettings OptionsDialog::GetIndexSettings() const {
   return impl_->GetIndexSettings();
+}
+
+bool OptionsDialog::RescanRequested() const {
+  return impl_->RescanRequested();
 }
 
 bool OptionsDialog::ResetColumnsRequested() const {

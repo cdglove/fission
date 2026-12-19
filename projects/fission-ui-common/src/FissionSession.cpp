@@ -260,6 +260,20 @@ fission::ui::IndexSettings const& FissionSession::GetIndexSettings() const {
   return index_settings_;
 }
 
+void FissionSession::Rescan() {
+  if(!database_ready_ && !selected_volumes_.empty()) {
+    return;
+  }
+  LOG(INFO) << "Rescanning filesystem.";
+  is_monitoring_ = false;
+  if(provider_) {
+    provider_->CancelTimer();
+  }
+  failed_index_.reset();
+  pending_rescan_ = true;
+  RunNext();
+}
+
 void FissionSession::SetSelectedVolumes(std::vector<VolumeInformation> volumes) {
   if(volumes != selected_volumes_) {
     selected_volumes_ = std::move(volumes);
@@ -320,7 +334,7 @@ std::optional<std::chrono::microseconds> FissionSession::GetLastSearchDuration()
 // the same kind are coalesced, since only the latest matters.
 void FissionSession::RunNext() {
   while(!busy_) {
-    if(pending_rescan_) {
+    if(pending_rescan_ && !saving_) {
       // Waits for running operations because they refer to the database
       // being replaced.
       pending_rescan_ = false;
