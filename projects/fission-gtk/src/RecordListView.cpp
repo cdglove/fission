@@ -1439,20 +1439,48 @@ class RecordListView::Impl {
     g_menu_append_section(root_menu, nullptr, G_MENU_MODEL(trash_section));
     g_object_unref(trash_section);
 
-    GtkWidget* popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(root_menu));
-    gtk_widget_insert_action_group(popover, "row", G_ACTION_GROUP(group));
-    g_object_unref(root_menu);
+    // Attach the action group to scrolled_window_ (not the ephemeral popover)
+    // so actions remain alive after GtkPopoverMenu closes on item click.
+    gtk_widget_insert_action_group(scrolled_window_, "row", G_ACTION_GROUP(group));
     g_object_unref(group);
 
-    gtk_widget_set_parent(popover, column_view_);
-    GdkRectangle rect = {static_cast<int>(x), static_cast<int>(y), 1, 1};
+    GtkWidget* popover = gtk_popover_menu_new_from_model_full(
+        G_MENU_MODEL(root_menu),
+        GTK_POPOVER_MENU_NESTED);
+    g_object_unref(root_menu);
+
+    // Parent to scrolled_window_ (outside GtkColumnView's virtual viewport)
+    // so the popover measures cleanly without a spurious scrollbar.
+    graphene_point_t const src_pt = {static_cast<float>(x), static_cast<float>(y)};
+    graphene_point_t dst_pt = src_pt;
+    if(!gtk_widget_compute_point(column_view_, scrolled_window_, &src_pt, &dst_pt)) {
+      dst_pt = src_pt;
+    }
+
+    gtk_widget_set_parent(popover, scrolled_window_);
+    gtk_widget_set_halign(popover, GTK_ALIGN_START);
+    GdkRectangle rect = {
+        static_cast<int>(dst_pt.x),
+        static_cast<int>(dst_pt.y),
+        1,
+        1};
     gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
     gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
     g_signal_connect(
         popover,
         "closed",
         G_CALLBACK(+[](GtkPopover* p, gpointer) {
-          gtk_widget_unparent(GTK_WIDGET(p));
+          g_object_ref(p);
+          g_idle_add(
+              +[](gpointer data) -> gboolean {
+                auto* w = GTK_WIDGET(data);
+                if(gtk_widget_get_parent(w)) {
+                  gtk_widget_unparent(w);
+                }
+                g_object_unref(w);
+                return G_SOURCE_REMOVE;
+              },
+              p);
         }),
         nullptr);
     gtk_popover_popup(GTK_POPOVER(popover));
