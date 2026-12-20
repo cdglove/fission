@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-#include "GlobalHotkey.hpp"
+#include "fission/ui/GlobalHotkey.hpp"
 
 #include <Carbon/Carbon.h>
 
@@ -22,6 +22,8 @@
 #include <utility>
 
 #include "absl/log/log.h"
+
+namespace fission::ui {
 
 namespace {
 
@@ -131,9 +133,7 @@ class GlobalHotkey::Impl {
     }
   }
 
-  bool Register(
-      fission::ui::Hotkey const& hotkey,
-      std::function<void()> callback) {
+  bool Register(Hotkey const& hotkey, std::function<void()> callback) {
     Unregister();
     if (!hotkey.valid()) {
       return true;
@@ -243,7 +243,7 @@ GlobalHotkey::GlobalHotkey() : impl_(std::make_unique<Impl>()) {
 GlobalHotkey::~GlobalHotkey() = default;
 
 bool GlobalHotkey::Register(
-    fission::ui::Hotkey const& hotkey,
+    Hotkey const& hotkey,
     std::function<void()> callback) {
   return impl_->Register(hotkey, std::move(callback));
 }
@@ -251,3 +251,5 @@ bool GlobalHotkey::Register(
 void GlobalHotkey::Unregister() {
   impl_->Unregister();
 }
+
+} // namespace fission::ui

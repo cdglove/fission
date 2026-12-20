@@ -51,6 +51,23 @@ struct Hotkey {
 
   // Normalizes a key token to its canonical name, or returns "" if unsupported.
   static std::string CanonicalKeyName(std::string_view token);
+
+  // Outcome of feeding a key press into a shortcut recorder.
+  enum class CaptureResult {
+    Ignored,    // Stay in recording mode (e.g. bare modifier or unsupported key).
+    Cancelled,  // Escape pressed: leave hotkey unchanged and stop recording.
+    Cleared,    // Unmodified Backspace/Delete: cleared hotkey, stop recording.
+    Recorded,   // Valid modifier+key combination recorded, stop recording.
+  };
+
+  // Updates *this according to a captured key press. `key_name` should be a
+  // canonical key name (or "Escape" to cancel).
+  CaptureResult ApplyCapturedKey(
+      bool ctrl_down,
+      bool alt_down,
+      bool shift_down,
+      bool super_down,
+      std::string_view key_name);
 };
 
 } // namespace fission::ui

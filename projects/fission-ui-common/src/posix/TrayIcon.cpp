@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-#include "TrayIcon.hpp"
+#include "fission/ui/TrayIcon.hpp"
 
 #include <gio/gio.h>
 
@@ -20,6 +20,8 @@
 #include <utility>
 
 #include "absl/log/log.h"
+
+namespace fission::ui {
 
 namespace {
 
@@ -178,10 +180,10 @@ class TrayIcon::Impl {
     Hide();
   }
 
-  void Show(std::string icon_name, Callbacks callbacks) {
+  void Show(Callbacks callbacks, std::string_view icon_name) {
     Hide();
-    icon_name_ = std::move(icon_name);
     callbacks_ = std::move(callbacks);
+    icon_name_ = std::string(icon_name);
 
     GError* err = nullptr;
     bus_ = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &err);
@@ -485,10 +487,12 @@ TrayIcon::TrayIcon()
 
 TrayIcon::~TrayIcon() = default;
 
-void TrayIcon::Show(std::string icon_name, Callbacks callbacks) {
-  impl_->Show(std::move(icon_name), std::move(callbacks));
+void TrayIcon::Show(Callbacks callbacks, std::string_view icon_name) {
+  impl_->Show(std::move(callbacks), icon_name);
 }
 
 void TrayIcon::Hide() {
   impl_->Hide();
 }
+
+} // namespace fission::ui

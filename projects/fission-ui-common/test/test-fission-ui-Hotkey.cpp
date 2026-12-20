@@ -58,4 +58,33 @@ BOOST_AUTO_TEST_CASE(rejects_unmodified_or_unknown_keys) {
   BOOST_TEST(!Hotkey::Parse("").valid());
 }
 
+BOOST_AUTO_TEST_CASE(apply_captured_key_state_machine) {
+  Hotkey hk = Hotkey::Parse("Ctrl+Alt+Space");
+
+  BOOST_TEST(
+      (hk.ApplyCapturedKey(false, false, false, false, "Escape") ==
+       Hotkey::CaptureResult::Cancelled));
+  BOOST_TEST(hk.ToString() == "Ctrl+Alt+Space");
+
+  BOOST_TEST(
+      (hk.ApplyCapturedKey(false, false, false, false, "A") ==
+       Hotkey::CaptureResult::Ignored));
+  BOOST_TEST(hk.ToString() == "Ctrl+Alt+Space");
+
+  BOOST_TEST(
+      (hk.ApplyCapturedKey(true, false, false, false, "") ==
+       Hotkey::CaptureResult::Ignored));
+  BOOST_TEST(hk.ToString() == "Ctrl+Alt+Space");
+
+  BOOST_TEST(
+      (hk.ApplyCapturedKey(false, false, true, true, "F") ==
+       Hotkey::CaptureResult::Recorded));
+  BOOST_TEST(hk.ToString() == "Shift+Super+F");
+
+  BOOST_TEST(
+      (hk.ApplyCapturedKey(false, false, false, false, "Backspace") ==
+       Hotkey::CaptureResult::Cleared));
+  BOOST_TEST(hk.empty());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

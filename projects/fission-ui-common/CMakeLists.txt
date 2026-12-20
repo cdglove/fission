@@ -32,6 +32,7 @@ set(PUBLIC_HEADERS
   include/fission/ui/DatabaseUpdater.hpp
   include/fission/ui/FissionSession.hpp
   include/fission/ui/Formatting.hpp
+  include/fission/ui/GlobalHotkey.hpp
   include/fission/ui/Hotkey.hpp
   include/fission/ui/IndexSettings.hpp
   include/fission/ui/LogWindowSink.hpp
@@ -43,6 +44,7 @@ set(PUBLIC_HEADERS
   include/fission/ui/RecordViewCache.hpp
   include/fission/ui/SessionLog.hpp
   include/fission/ui/StatusFormatting.hpp
+  include/fission/ui/TrayIcon.hpp
   include/fission/ui/Utility.hpp
   include/fission/ui/VolumeInformation.hpp
 )
@@ -116,16 +118,24 @@ target_sources(fission-ui-backend
     src/VolumeInformation.cpp
     $<$<BOOL:${APPLE}>:src/darwin/AppSettings.mm>
     $<$<BOOL:${APPLE}>:src/darwin/DefaultDatabasePath.mm>
+    $<$<BOOL:${APPLE}>:src/darwin/GlobalHotkey.mm>
+    $<$<BOOL:${APPLE}>:src/darwin/TrayIcon.mm>
     $<$<BOOL:${APPLE}>:src/darwin/VolumeInformation.mm>
     $<$<BOOL:${APPLE}>:src/darwin/VolumeInformationNSFileManager.hpp>
     $<$<BOOL:${WIN32}>:src/win32/AppSettings.cpp>
+    $<$<BOOL:${WIN32}>:src/win32/GlobalHotkey.cpp>
+    $<$<BOOL:${WIN32}>:src/win32/TrayIcon.cpp>
     $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:src/posix/AppSettings.cpp>
+    $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:src/posix/GlobalHotkey.cpp>
+    $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:src/posix/TrayIcon.cpp>
 )
 
 if(APPLE)
   set_source_files_properties(
     src/darwin/AppSettings.mm
     src/darwin/DefaultDatabasePath.mm
+    src/darwin/GlobalHotkey.mm
+    src/darwin/TrayIcon.mm
     PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 
@@ -146,7 +156,17 @@ target_link_libraries(
           absl::log_sink_registry)
 
 if(APPLE)
-  target_link_libraries(fission-ui-backend PRIVATE ${FW_FOUNDATION})
+  find_library(FW_CARBON Carbon REQUIRED)
+  find_library(FW_COCOA Cocoa REQUIRED)
+  target_link_libraries(
+    fission-ui-backend PRIVATE ${FW_FOUNDATION} ${FW_CARBON} ${FW_COCOA})
+endif()
+
+if(UNIX AND NOT APPLE)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
+  target_link_libraries(
+    fission-ui-backend PRIVATE PkgConfig::GIO ${CMAKE_DL_LIBS})
 endif()
 
 if(WIN32)

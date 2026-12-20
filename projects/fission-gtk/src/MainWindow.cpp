@@ -32,17 +32,17 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/system/error_code.hpp>
 
-#include "GlobalHotkey.hpp"
 #include "OptionsDialog.hpp"
 #include "RecordListView.hpp"
-#include "TrayIcon.hpp"
 #include "absl/log/log.h"
 #include "fission/ui/AppSettings.hpp"
 #include "fission/ui/DatabaseOperator.hpp"
+#include "fission/ui/GlobalHotkey.hpp"
 #include "fission/ui/LogWindowSink.hpp"
 #include "fission/ui/ProcessMemory.hpp"
 #include "fission/ui/SessionLog.hpp"
 #include "fission/ui/StatusFormatting.hpp"
+#include "fission/ui/TrayIcon.hpp"
 #include "fsdb/Database.hpp"
 #include "fsdb/SynchronisedDatabase.hpp"
 
@@ -814,8 +814,11 @@ class MainWindow::Impl {
         }
       }
       tray_icon_.Show(
-          std::move(icon_name),
-          TrayIcon::Callbacks{
+          fission::ui::TrayIcon::Callbacks{
+              .is_visible =
+                  [this] {
+                    return window_ && gtk_widget_get_visible(window_);
+                  },
               .on_toggle = [this] { ToggleVisible(); },
               .on_preferences =
                   [this] {
@@ -823,7 +826,8 @@ class MainWindow::Impl {
                     OnClickOptions();
                   },
               .on_quit = [this] { QuitApplication(); },
-          });
+          },
+          std::move(icon_name));
     }
     else {
       tray_icon_.Hide();
@@ -840,8 +844,8 @@ class MainWindow::Impl {
   std::unique_ptr<RecordListView> record_list_;
   DatabaseOperator::FilterOptions filter_options_;
   fission::ui::AppSettings settings_;
-  TrayIcon tray_icon_;
-  GlobalHotkey global_hotkey_;
+  fission::ui::TrayIcon tray_icon_;
+  fission::ui::GlobalHotkey global_hotkey_;
   std::unique_ptr<fission::ui::LogWindowSink> log_sink_;
   std::unique_ptr<DatabaseOperator> db_operator_;
   std::unique_ptr<FissionSession> session_;

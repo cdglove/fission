@@ -25,21 +25,17 @@ pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4)
 set(HEADERS
   src/Application.hpp
   src/ArrangeColumnsDialog.hpp
-  src/GlobalHotkey.hpp
   src/MainWindow.hpp
   src/OptionsDialog.hpp
   src/RecordListView.hpp
-  src/TrayIcon.hpp
 )
 
 set(SOURCES
   src/Application.cpp
   src/ArrangeColumnsDialog.cpp
-  src/GlobalHotkey.cpp
   src/MainWindow.cpp
   src/OptionsDialog.cpp
   src/RecordListView.cpp
-  src/TrayIcon.cpp
   src/main.cpp
 )
 
@@ -70,8 +66,7 @@ target_link_libraries(
          Boost::timer
          Boost::nowide
          fission_boost_assert_handler
-         PkgConfig::GTK4
-         ${CMAKE_DL_LIBS})
+         PkgConfig::GTK4)
 
 include(GNUInstallDirs)
 set(APP_ICON_DIR "${CMAKE_SOURCE_DIR}/projects/fission-ui-common/assets/icons/app")

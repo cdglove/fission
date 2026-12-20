@@ -137,6 +137,7 @@ std::string_view CanonicalKeyFromKeyCode(unsigned short key_code) {
     case kVK_Space: return "Space";
     case kVK_Tab: return "Tab";
     case kVK_Return: return "Enter";
+    case kVK_Escape: return "Escape";
     case kVK_Delete: return "Backspace";
     case kVK_ForwardDelete: return "Delete";
     case kVK_Home: return "Home";
@@ -197,36 +198,22 @@ std::string_view CanonicalKeyFromKeyCode(unsigned short key_code) {
     [super keyDown:event];
     return;
   }
-  unsigned short const code = event.keyCode;
-  if (code == kVK_Escape) {
-    [self.window makeFirstResponder:nil];
-    return;
-  }
   NSEventModifierFlags const mods =
       event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
-  bool const ctrl = (mods & NSEventModifierFlagControl) != 0;
-  bool const alt = (mods & NSEventModifierFlagOption) != 0;
-  bool const shift = (mods & NSEventModifierFlagShift) != 0;
-  bool const super = (mods & NSEventModifierFlagCommand) != 0;
-  if (!ctrl && !alt && !shift && !super) {
-    if (code == kVK_Delete || code == kVK_ForwardDelete) {
-      [self clearHotkey];
-      [self.window makeFirstResponder:nil];
-    }
+  auto const result = hotkey_.ApplyCapturedKey(
+      (mods & NSEventModifierFlagControl) != 0,
+      (mods & NSEventModifierFlagOption) != 0,
+      (mods & NSEventModifierFlagShift) != 0,
+      (mods & NSEventModifierFlagCommand) != 0,
+      CanonicalKeyFromKeyCode(event.keyCode));
+  if (result == fission::ui::Hotkey::CaptureResult::Ignored) {
     return;
   }
-  std::string_view const key = CanonicalKeyFromKeyCode(code);
-  if (key.empty()) {
-    return;
-  }
-  hotkey_.ctrl = ctrl;
-  hotkey_.alt = alt;
-  hotkey_.shift = shift;
-  hotkey_.super = super;
-  hotkey_.key = std::string(key);
   recording_ = false;
   [self refreshDisplay];
-  if (on_change_) {
+  if (on_change_ &&
+      (result == fission::ui::Hotkey::CaptureResult::Recorded ||
+       result == fission::ui::Hotkey::CaptureResult::Cleared)) {
     on_change_();
   }
   [self.window makeFirstResponder:nil];

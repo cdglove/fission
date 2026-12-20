@@ -25,7 +25,6 @@ set(HEADERS
   src/Application.hpp
   src/ArrangeColumnsDialog.hpp
   src/CallbackTarget.hpp
-  src/GlobalHotkey.hpp
   src/MainWindow.hpp
   src/OptionsDialog.hpp
   src/RecordListView.hpp
@@ -35,7 +34,6 @@ set(SOURCES
   src/Application.mm
   src/ArrangeColumnsDialog.mm
   src/CallbackTarget.mm
-  src/GlobalHotkey.mm
   src/MainWindow.mm
   src/OptionsDialog.mm
   src/RecordListView.mm

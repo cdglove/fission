@@ -193,4 +193,32 @@ Hotkey Hotkey::Parse(std::string_view text) {
   return result.valid() ? result : Hotkey{};
 }
 
+Hotkey::CaptureResult Hotkey::ApplyCapturedKey(
+    bool ctrl_down,
+    bool alt_down,
+    bool shift_down,
+    bool super_down,
+    std::string_view key_name) {
+  if (key_name == "Escape") {
+    return CaptureResult::Cancelled;
+  }
+  if (!ctrl_down && !alt_down && !shift_down && !super_down) {
+    if (key_name == "Backspace" || key_name == "Delete") {
+      *this = {};
+      return CaptureResult::Cleared;
+    }
+    return CaptureResult::Ignored;
+  }
+  std::string canonical = CanonicalKeyName(key_name);
+  if (canonical.empty()) {
+    return CaptureResult::Ignored;
+  }
+  ctrl = ctrl_down;
+  alt = alt_down;
+  shift = shift_down;
+  super = super_down;
+  key = std::move(canonical);
+  return CaptureResult::Recorded;
+}
+
 } // namespace fission::ui

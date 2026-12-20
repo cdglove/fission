@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-#include "GlobalHotkey.hpp"
+#include "fission/ui/GlobalHotkey.hpp"
 
 #include <dlfcn.h>
 #include <gio/gio.h>
@@ -22,9 +22,12 @@
 #include <cstdlib>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include "absl/log/log.h"
+
+namespace fission::ui {
 
 namespace {
 
@@ -105,7 +108,7 @@ std::string X11KeysymName(std::string_view key) {
   if(key.size() == 1) {
     char const c = key[0];
     if((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
-      return std::string(1, c);
+      return {c};
     }
     switch(c) {
       case '-': return "minus";
@@ -142,7 +145,7 @@ std::string X11KeysymName(std::string_view key) {
   return {};
 }
 
-std::string PortalTriggerString(fission::ui::Hotkey const& hk) {
+std::string PortalTriggerString(Hotkey const& hk) {
   std::string out;
   if(hk.ctrl) out += "CTRL+";
   if(hk.alt) out += "ALT+";
@@ -167,9 +170,7 @@ class GlobalHotkey::Impl {
     Unregister();
   }
 
-  bool Register(
-      fission::ui::Hotkey const& hotkey,
-      std::function<void()> callback) {
+  bool Register(Hotkey const& hotkey, std::function<void()> callback) {
     Unregister();
     if(!hotkey.valid()) {
       return true;
@@ -197,7 +198,7 @@ class GlobalHotkey::Impl {
   }
 
  private:
-  bool RegisterX11(fission::ui::Hotkey const& hotkey) {
+  bool RegisterX11(Hotkey const& hotkey) {
     if(!x11_.Load()) {
       return false;
     }
@@ -287,7 +288,7 @@ class GlobalHotkey::Impl {
     }
   }
 
-  bool RegisterPortal(fission::ui::Hotkey const& hotkey) {
+  bool RegisterPortal(Hotkey const& hotkey) {
     GError* err = nullptr;
     portal_bus_ = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &err);
     if(!portal_bus_) {
@@ -535,12 +536,12 @@ GlobalHotkey::GlobalHotkey()
 
 GlobalHotkey::~GlobalHotkey() = default;
 
-bool GlobalHotkey::Register(
-    fission::ui::Hotkey const& hotkey,
-    std::function<void()> callback) {
+bool GlobalHotkey::Register(Hotkey const& hotkey, std::function<void()> callback) {
   return impl_->Register(hotkey, std::move(callback));
 }
 
 void GlobalHotkey::Unregister() {
   impl_->Unregister();
 }
+
+} // namespace fission::ui

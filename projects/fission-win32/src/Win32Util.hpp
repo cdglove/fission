@@ -25,7 +25,6 @@ namespace fission::win32 {
 // Custom window messages posted to the main window.
 inline constexpr UINT kWmPostCallback = WM_APP + 1;
 inline constexpr UINT kWmLogLine = WM_APP + 2;
-inline constexpr UINT kWmTrayIcon = WM_APP + 3;
 
 inline constexpr wchar_t const* kMainWindowClassName = L"FissionMainWindow";
 inline constexpr wchar_t const* kSingleInstanceMutexName =

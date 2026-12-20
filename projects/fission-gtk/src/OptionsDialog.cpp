@@ -73,6 +73,7 @@ std::string CanonicalKeyFromGdkKeyval(guint keyval) {
     case GDK_KEY_Tab:
     case GDK_KEY_ISO_Left_Tab: return "Tab";
     case GDK_KEY_Return: return "Enter";
+    case GDK_KEY_Escape: return "Escape";
     case GDK_KEY_BackSpace: return "Backspace";
     case GDK_KEY_Delete: return "Delete";
     case GDK_KEY_Insert: return "Insert";
@@ -306,28 +307,13 @@ class OptionsDialog::Impl {
 
   gboolean OnDialogKeyPressed(guint keyval, GdkModifierType state) {
     if(hotkey_recording_) {
-      if(keyval == GDK_KEY_Escape) {
-        SetHotkeyRecording(false);
-        return TRUE;
-      }
-      bool const ctrl = (state & GDK_CONTROL_MASK) != 0;
-      bool const alt = (state & GDK_ALT_MASK) != 0;
-      bool const shift = (state & GDK_SHIFT_MASK) != 0;
-      bool const super = (state & GDK_SUPER_MASK) != 0;
-      if(!ctrl && !alt && !shift && !super) {
-        if(keyval == GDK_KEY_BackSpace || keyval == GDK_KEY_Delete) {
-          toggle_hotkey_ = {};
-          SetHotkeyRecording(false);
-        }
-        return TRUE;
-      }
-      std::string key = CanonicalKeyFromGdkKeyval(keyval);
-      if(!key.empty()) {
-        toggle_hotkey_.ctrl = ctrl;
-        toggle_hotkey_.alt = alt;
-        toggle_hotkey_.shift = shift;
-        toggle_hotkey_.super = super;
-        toggle_hotkey_.key = std::move(key);
+      auto const result = toggle_hotkey_.ApplyCapturedKey(
+          (state & GDK_CONTROL_MASK) != 0,
+          (state & GDK_ALT_MASK) != 0,
+          (state & GDK_SHIFT_MASK) != 0,
+          (state & GDK_SUPER_MASK) != 0,
+          CanonicalKeyFromGdkKeyval(keyval));
+      if(result != fission::ui::Hotkey::CaptureResult::Ignored) {
         SetHotkeyRecording(false);
       }
       return TRUE;

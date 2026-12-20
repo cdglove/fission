@@ -32,16 +32,17 @@
 #include <boost/system/error_code.hpp>
 
 #include "CallbackTarget.hpp"
-#include "GlobalHotkey.hpp"
 #include "OptionsDialog.hpp"
 #include "RecordListView.hpp"
 #include "absl/log/log.h"
 #include "fission/ui/AppSettings.hpp"
 #include "fission/ui/DatabaseOperator.hpp"
+#include "fission/ui/GlobalHotkey.hpp"
 #include "fission/ui/LogWindowSink.hpp"
 #include "fission/ui/ProcessMemory.hpp"
 #include "fission/ui/SessionLog.hpp"
 #include "fission/ui/StatusFormatting.hpp"
+#include "fission/ui/TrayIcon.hpp"
 #include "fsdb/Database.hpp"
 #include "fsdb/SynchronisedDatabase.hpp"
 
@@ -264,7 +265,7 @@ class MainWindow::Impl {
     alive_->store(false, std::memory_order_release);
 
     global_hotkey_.Unregister();
-    RemoveStatusItem();
+    tray_icon_.Hide();
 
     [memory_timer_ invalidate];
     memory_timer_ = nil;
@@ -686,9 +687,19 @@ class MainWindow::Impl {
 
   void ApplyTrayAndHotkeySettings() {
     if (settings_.show_tray_icon) {
-      EnsureStatusItem();
+      tray_icon_.Show(fission::ui::TrayIcon::Callbacks{
+          .is_visible =
+              [this] { return window_.isVisible && [NSApp isActive]; },
+          .on_toggle = [this] { ToggleVisible(); },
+          .on_preferences =
+              [this] {
+                ShowAndActivate();
+                ShowSettings();
+              },
+          .on_quit = [] { [NSApp terminate:nil]; },
+      });
     } else {
-      RemoveStatusItem();
+      tray_icon_.Hide();
     }
     if (!global_hotkey_.Register(settings_.toggle_hotkey, [this] {
           ToggleVisible();
@@ -698,86 +709,11 @@ class MainWindow::Impl {
     }
   }
 
-  void EnsureStatusItem() {
-    if (status_item_) {
-      return;
-    }
-    status_item_ = [[NSStatusBar systemStatusBar]
-        statusItemWithLength:NSVariableStatusItemLength];
-    NSStatusBarButton* button = status_item_.button;
-    NSImage* icon = [NSImage imageWithSystemSymbolName:@"magnifyingglass"
-                              accessibilityDescription:@"Fission"];
-    if (icon) {
-      [icon setTemplate:YES];
-      button.image = icon;
-    } else {
-      button.title = @"F";
-    }
-    button.toolTip = @"Fission";
-    button.target = actions_.Make([this](id) { OnStatusItemClicked(); });
-    button.action = @selector(invoke:);
-    [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
-  }
-
-  void RemoveStatusItem() {
-    if (status_item_) {
-      [[NSStatusBar systemStatusBar] removeStatusItem:status_item_];
-      status_item_ = nil;
-    }
-  }
-
-  void OnStatusItemClicked() {
-    NSEvent* event = [NSApp currentEvent];
-    bool const right_click =
-        event &&
-        (event.type == NSEventTypeRightMouseUp ||
-         (event.modifierFlags & NSEventModifierFlagControl) != 0);
-    if (!right_click) {
-      ToggleVisible();
-      return;
-    }
-    ShowStatusItemMenu();
-  }
-
-  void ShowStatusItemMenu() {
-    if (!status_item_ || !status_item_.button) {
-      return;
-    }
-    NSMenu* menu = [[NSMenu alloc] init];
-    status_menu_actions_.Clear();
-    auto add_item = [&](NSString* title, std::function<void()> cb) {
-      NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
-                                                    action:@selector(invoke:)
-                                             keyEquivalent:@""];
-      item.target = status_menu_actions_.Make(std::move(cb));
-      [menu addItem:item];
-      return item;
-    };
-
-    bool const shown = window_.isVisible && [NSApp isActive];
-    add_item(shown ? @"Hide Fission" : @"Show Fission", [this] {
-      ToggleVisible();
-    });
-    [menu addItem:[NSMenuItem separatorItem]];
-    add_item(@"Settings\u2026", [this] {
-      ShowAndActivate();
-      ShowSettings();
-    });
-    [menu addItem:[NSMenuItem separatorItem]];
-    add_item(@"Quit Fission", [] { [NSApp terminate:nil]; });
-
-    NSStatusBarButton* button = status_item_.button;
-    [menu popUpMenuPositioningItem:nil
-                        atLocation:NSMakePoint(0, button.bounds.size.height + 4)
-                            inView:button];
-  }
-
   // Backend state
   DatabaseOperator::FilterOptions filter_options_;
   fission::ui::AppSettings settings_;
-  NSStatusItem* status_item_ = nil;
-  fission::macos::ActionRegistry status_menu_actions_;
-  GlobalHotkey global_hotkey_;
+  fission::ui::TrayIcon tray_icon_;
+  fission::ui::GlobalHotkey global_hotkey_;
   std::unique_ptr<fission::ui::LogWindowSink> log_sink_;
   std::unique_ptr<DatabaseOperator> db_operator_;
   std::unique_ptr<FissionSession> session_;

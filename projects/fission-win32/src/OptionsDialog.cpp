@@ -75,6 +75,7 @@ std::string CanonicalKeyFromVk(UINT vk) {
     case VK_SPACE: return "Space";
     case VK_TAB: return "Tab";
     case VK_RETURN: return "Enter";
+    case VK_ESCAPE: return "Escape";
     case VK_BACK: return "Backspace";
     case VK_DELETE: return "Delete";
     case VK_INSERT: return "Insert";
@@ -555,34 +556,14 @@ class OptionsDialog::Impl {
         return DLGC_WANTALLKEYS;
       case WM_KEYDOWN:
       case WM_SYSKEYDOWN: {
-        UINT const vk = static_cast<UINT>(wparam);
-        if(vk == VK_ESCAPE) {
-          self->hotkey_recording_ = false;
-          self->UpdateHotkeyDisplay();
-          SetFocus(self->hwnd_);
-          return 0;
-        }
-        bool const ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-        bool const alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
-        bool const shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-        bool const win = ((GetKeyState(VK_LWIN) & 0x8000) != 0) ||
-                         ((GetKeyState(VK_RWIN) & 0x8000) != 0);
-        if(!ctrl && !alt && !shift && !win) {
-          if(vk == VK_BACK || vk == VK_DELETE) {
-            self->toggle_hotkey_ = {};
-            self->hotkey_recording_ = false;
-            self->UpdateHotkeyDisplay();
-            SetFocus(self->hwnd_);
-          }
-          return 0;
-        }
-        std::string key = CanonicalKeyFromVk(vk);
-        if(!key.empty()) {
-          self->toggle_hotkey_.ctrl = ctrl;
-          self->toggle_hotkey_.alt = alt;
-          self->toggle_hotkey_.shift = shift;
-          self->toggle_hotkey_.super = win;
-          self->toggle_hotkey_.key = std::move(key);
+        auto const result = self->toggle_hotkey_.ApplyCapturedKey(
+            (GetKeyState(VK_CONTROL) & 0x8000) != 0,
+            (GetKeyState(VK_MENU) & 0x8000) != 0,
+            (GetKeyState(VK_SHIFT) & 0x8000) != 0,
+            ((GetKeyState(VK_LWIN) & 0x8000) != 0) ||
+                ((GetKeyState(VK_RWIN) & 0x8000) != 0),
+            CanonicalKeyFromVk(static_cast<UINT>(wparam)));
+        if(result != fission::ui::Hotkey::CaptureResult::Ignored) {
           self->hotkey_recording_ = false;
           self->UpdateHotkeyDisplay();
           SetFocus(self->hwnd_);

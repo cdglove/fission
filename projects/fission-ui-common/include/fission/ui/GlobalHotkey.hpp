@@ -11,8 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-#ifndef FISSION_MACOS_GLOBALHOTKEY_HPP
-#define FISSION_MACOS_GLOBALHOTKEY_HPP
+#ifndef FISSION_UI_GLOBALHOTKEY_HPP
+#define FISSION_UI_GLOBALHOTKEY_HPP
 #pragma once
 
 #include <functional>
@@ -20,8 +20,12 @@
 
 #include "fission/ui/Hotkey.hpp"
 
-// Registers a single system-wide hotkey using Carbon's RegisterEventHotKey
-// (which does not require Accessibility or Input Monitoring permissions).
+namespace fission::ui {
+
+// Registers a single system-wide hotkey using each platform's native API:
+// - macOS: Carbon RegisterEventHotKey (no Accessibility permissions needed)
+// - Windows: RegisterHotKey on a message-only helper window
+// - Linux: XDG GlobalShortcuts portal on Wayland, X11 XGrabKey on X11
 class GlobalHotkey {
  public:
   GlobalHotkey();
@@ -30,12 +34,10 @@ class GlobalHotkey {
   GlobalHotkey(GlobalHotkey const&) = delete;
   GlobalHotkey& operator=(GlobalHotkey const&) = delete;
 
-  // Registers hotkey and invokes callback on the main run loop when pressed.
+  // Registers `hotkey` and invokes `callback` on the UI thread when pressed.
   // Passing an empty/invalid hotkey unregisters any existing hotkey and returns
   // true. Returns false if the OS rejected the registration.
-  bool Register(
-      fission::ui::Hotkey const& hotkey,
-      std::function<void()> callback);
+  bool Register(Hotkey const& hotkey, std::function<void()> callback);
 
   void Unregister();
 
@@ -45,4 +47,6 @@ class GlobalHotkey {
   std::unique_ptr<Impl> impl_;
 };
 
-#endif // FISSION_MACOS_GLOBALHOTKEY_HPP
+} // namespace fission::ui
+
+#endif // FISSION_UI_GLOBALHOTKEY_HPP
