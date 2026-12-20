@@ -32,6 +32,7 @@ set(PUBLIC_HEADERS
   include/fission/ui/DatabaseUpdater.hpp
   include/fission/ui/FissionSession.hpp
   include/fission/ui/Formatting.hpp
+  include/fission/ui/Hotkey.hpp
   include/fission/ui/IndexSettings.hpp
   include/fission/ui/LogWindowSink.hpp
   include/fission/ui/MemoryCategory.hpp
@@ -53,6 +54,7 @@ target_sources(fission-ui-common
     src/DatabaseUpdater.cpp
     src/FissionSession.cpp
     src/Formatting.cpp
+    src/Hotkey.cpp
     src/IndexSettings.cpp
     src/LogWindowSink.cpp
     src/RecordListColumns.cpp

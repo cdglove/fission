@@ -26,6 +26,7 @@
 #include <boost/nowide/filesystem.hpp>
 
 #include "MainWindow.hpp"
+#include "Win32Util.hpp"
 #include "absl/log/log.h"
 #include "fission/ui/MemoryCategory.hpp"
 #include "fission/ui/SessionLog.hpp"
@@ -36,6 +37,30 @@ class Application::Impl {
     fission::ui::MemoryCategoryScope const scope(fission::ui::MemoryCategory::Ui);
 
     HRESULT const ole_hr = OleInitialize(nullptr);
+
+    HANDLE instance_mutex = CreateMutexW(
+        nullptr,
+        FALSE,
+        fission::win32::kSingleInstanceMutexName);
+    if(instance_mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+      if(HWND existing = FindWindowW(
+             fission::win32::kMainWindowClassName,
+             nullptr)) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(existing, &pid);
+        if(pid != 0) {
+          AllowSetForegroundWindow(pid);
+        }
+        UINT const wm_activate =
+            RegisterWindowMessageW(fission::win32::kActivateMessageName);
+        PostMessageW(existing, wm_activate, 0, 0);
+      }
+      CloseHandle(instance_mutex);
+      if(SUCCEEDED(ole_hr)) {
+        OleUninitialize();
+      }
+      return 0;
+    }
 
     INITCOMMONCONTROLSEX icc = {};
     icc.dwSize = sizeof(icc);
@@ -67,6 +92,9 @@ class Application::Impl {
       }
     }
 
+    if(instance_mutex) {
+      CloseHandle(instance_mutex);
+    }
     if(SUCCEEDED(ole_hr)) {
       OleUninitialize();
     }

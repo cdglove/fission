@@ -33,6 +33,7 @@ constexpr wchar_t const* kVolumesKey = L"Software\\Fission\\Volumes";
 constexpr wchar_t const* kIndexKey = L"Software\\Fission\\Index";
 constexpr wchar_t const* kColumnsKey = L"Software\\Fission\\Columns";
 constexpr wchar_t const* kWindowKey = L"Software\\Fission\\Window";
+constexpr wchar_t const* kGeneralKey = L"Software\\Fission\\General";
 
 std::wstring Utf8ToWide(std::string_view utf8) {
   if(utf8.empty()) {
@@ -278,6 +279,20 @@ AppSettings AppSettings::Load() {
     RegCloseKey(key);
   }
 
+  if(RegOpenKeyExW(HKEY_CURRENT_USER, kGeneralKey, 0, KEY_READ, &key) ==
+     ERROR_SUCCESS) {
+    if(auto const val = ReadDword(key, L"ShowTrayIcon")) {
+      settings.show_tray_icon = (*val != 0);
+    }
+    if(auto const val = ReadDword(key, L"CloseToTray")) {
+      settings.close_to_tray = (*val != 0);
+    }
+    if(auto const hk = ReadString(key, L"ToggleHotkey")) {
+      settings.toggle_hotkey = Hotkey::Parse(WideToUtf8(*hk));
+    }
+    RegCloseKey(key);
+  }
+
   return settings;
 }
 
@@ -370,6 +385,22 @@ void AppSettings::Save() const {
       WriteDword(key, L"Maximized", window_bounds->maximized ? 1 : 0);
       RegCloseKey(key);
     }
+  }
+
+  if(RegCreateKeyExW(
+         HKEY_CURRENT_USER,
+         kGeneralKey,
+         0,
+         nullptr,
+         0,
+         KEY_WRITE,
+         nullptr,
+         &key,
+         nullptr) == ERROR_SUCCESS) {
+    WriteDword(key, L"ShowTrayIcon", show_tray_icon ? 1 : 0);
+    WriteDword(key, L"CloseToTray", close_to_tray ? 1 : 0);
+    WriteString(key, L"ToggleHotkey", Utf8ToWide(toggle_hotkey.ToString()));
+    RegCloseKey(key);
   }
 }
 

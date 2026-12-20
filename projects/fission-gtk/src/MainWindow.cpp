@@ -32,8 +32,11 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/system/error_code.hpp>
 
+#include "GlobalHotkey.hpp"
 #include "OptionsDialog.hpp"
 #include "RecordListView.hpp"
+#include "TrayIcon.hpp"
+#include "absl/log/log.h"
 #include "fission/ui/AppSettings.hpp"
 #include "fission/ui/DatabaseOperator.hpp"
 #include "fission/ui/LogWindowSink.hpp"
@@ -96,8 +99,7 @@ class MainWindow::Impl {
         window_,
         "close-request",
         G_CALLBACK(+[](GtkWindow* /*w*/, gpointer data) -> gboolean {
-          static_cast<Impl*>(data)->Shutdown();
-          return FALSE;
+          return static_cast<Impl*>(data)->OnCloseRequest();
         }),
         this);
 
@@ -169,6 +171,8 @@ class MainWindow::Impl {
 
     gtk_widget_grab_focus(search_entry_);
 
+    ApplyTrayAndHotkeySettings();
+
     Post([this] {
       if(!shut_down_ && session_) {
         session_->Start();
@@ -184,12 +188,58 @@ class MainWindow::Impl {
     gtk_window_present(GTK_WINDOW(window_));
   }
 
+  void ShowAndActivate() {
+    if(shut_down_ || !window_) {
+      return;
+    }
+    gtk_widget_set_visible(window_, TRUE);
+    gtk_window_present(GTK_WINDOW(window_));
+    gtk_widget_grab_focus(search_entry_);
+    gtk_editable_select_region(GTK_EDITABLE(search_entry_), 0, -1);
+  }
+
+  void ToggleVisible() {
+    if(shut_down_ || !window_) {
+      return;
+    }
+    if(gtk_widget_get_visible(window_) && gtk_window_is_active(GTK_WINDOW(window_))) {
+      EnsureAppHold();
+      gtk_widget_set_visible(window_, FALSE);
+    }
+    else {
+      ShowAndActivate();
+    }
+  }
+
+  gboolean OnCloseRequest() {
+    if(!quitting_ && settings_.show_tray_icon && settings_.close_to_tray) {
+      EnsureAppHold();
+      gtk_widget_set_visible(window_, FALSE);
+      return TRUE;
+    }
+    Shutdown();
+    return FALSE;
+  }
+
+  void QuitApplication() {
+    quitting_ = true;
+    ReleaseAppHold();
+    Shutdown();
+    if(app_) {
+      g_application_quit(G_APPLICATION(app_));
+    }
+  }
+
   void Shutdown() {
     if(shut_down_) {
       return;
     }
     shut_down_ = true;
     alive_->store(false, std::memory_order_release);
+
+    global_hotkey_.Unregister();
+    tray_icon_.Hide();
+    ReleaseAppHold();
 
     if(memory_timer_id_ != 0) {
       g_source_remove(memory_timer_id_);
@@ -349,7 +399,7 @@ class MainWindow::Impl {
     add_simple(
         "quit",
         G_CALLBACK(+[](GSimpleAction*, GVariant*, gpointer d) {
-          gtk_window_close(GTK_WINDOW(static_cast<Impl*>(d)->window_));
+          static_cast<Impl*>(d)->QuitApplication();
         }),
         kQuitAccels);
 
@@ -628,6 +678,9 @@ class MainWindow::Impl {
           db->directory_count());
     }
     options.SetSizeScale(settings_.size_scale);
+    options.SetShowTrayIcon(settings_.show_tray_icon);
+    options.SetCloseToTray(settings_.close_to_tray);
+    options.SetToggleHotkey(settings_.toggle_hotkey);
 
     if(options.ShowModal(window_)) {
       session_->SetSelectedVolumes(options.GetCheckedVolumes());
@@ -642,6 +695,11 @@ class MainWindow::Impl {
       }
       settings_.size_scale = options.GetSizeScale();
       record_list_->SetSizeScale(settings_.size_scale);
+
+      settings_.show_tray_icon = options.GetShowTrayIcon();
+      settings_.close_to_tray = options.GetCloseToTray();
+      settings_.toggle_hotkey = options.GetToggleHotkey();
+      ApplyTrayAndHotkeySettings();
 
       settings_.mount_points = session_->GetSelectedMountPoints();
       settings_.index = session_->GetIndexSettings();
@@ -732,13 +790,64 @@ class MainWindow::Impl {
   guint poll_timer_id_ = 0;
   std::function<void()> poll_timer_callback_;
 
+  void EnsureAppHold() {
+    if(!app_held_ && app_) {
+      g_application_hold(G_APPLICATION(app_));
+      app_held_ = true;
+    }
+  }
+
+  void ReleaseAppHold() {
+    if(app_held_ && app_) {
+      g_application_release(G_APPLICATION(app_));
+      app_held_ = false;
+    }
+  }
+
+  void ApplyTrayAndHotkeySettings() {
+    if(settings_.show_tray_icon) {
+      std::string icon_name = "system-search";
+      if(GdkDisplay* display = gdk_display_get_default()) {
+        GtkIconTheme* theme = gtk_icon_theme_get_for_display(display);
+        if(theme && gtk_icon_theme_has_icon(theme, "fission")) {
+          icon_name = "fission";
+        }
+      }
+      tray_icon_.Show(
+          std::move(icon_name),
+          TrayIcon::Callbacks{
+              .on_toggle = [this] { ToggleVisible(); },
+              .on_preferences =
+                  [this] {
+                    ShowAndActivate();
+                    OnClickOptions();
+                  },
+              .on_quit = [this] { QuitApplication(); },
+          });
+    }
+    else {
+      tray_icon_.Hide();
+    }
+
+    if(!global_hotkey_.Register(settings_.toggle_hotkey, [this] {
+         ToggleVisible();
+       })) {
+      LOG(WARNING) << "Could not register global hotkey: "
+                   << settings_.toggle_hotkey.ToString();
+    }
+  }
+
   std::unique_ptr<RecordListView> record_list_;
   DatabaseOperator::FilterOptions filter_options_;
   fission::ui::AppSettings settings_;
+  TrayIcon tray_icon_;
+  GlobalHotkey global_hotkey_;
   std::unique_ptr<fission::ui::LogWindowSink> log_sink_;
   std::unique_ptr<DatabaseOperator> db_operator_;
   std::unique_ptr<FissionSession> session_;
   bool shut_down_ = false;
+  bool quitting_ = false;
+  bool app_held_ = false;
 };
 
 // ----------------------------------------------------------------------------
@@ -793,6 +902,10 @@ MainWindow::~MainWindow() = default;
 
 void MainWindow::Show() {
   impl_->Show();
+}
+
+void MainWindow::ShowAndActivate() {
+  impl_->ShowAndActivate();
 }
 
 void MainWindow::Shutdown() {

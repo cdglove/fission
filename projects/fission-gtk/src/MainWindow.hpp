@@ -31,6 +31,7 @@ class MainWindow : public FissionSessionProvider {
   MainWindow& operator=(MainWindow const&) = delete;
 
   void Show();
+  void ShowAndActivate();
   void Shutdown();
 
   class Impl;

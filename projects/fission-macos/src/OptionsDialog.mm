@@ -13,12 +13,14 @@
 // limitations under the License.
 #include "OptionsDialog.hpp"
 
+#import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -82,7 +84,172 @@ NSTextField* MakeWrappingLabel(NSString* text) {
   return label;
 }
 
+std::string_view CanonicalKeyFromKeyCode(unsigned short key_code) {
+  switch (key_code) {
+    case kVK_ANSI_A: return "A";
+    case kVK_ANSI_B: return "B";
+    case kVK_ANSI_C: return "C";
+    case kVK_ANSI_D: return "D";
+    case kVK_ANSI_E: return "E";
+    case kVK_ANSI_F: return "F";
+    case kVK_ANSI_G: return "G";
+    case kVK_ANSI_H: return "H";
+    case kVK_ANSI_I: return "I";
+    case kVK_ANSI_J: return "J";
+    case kVK_ANSI_K: return "K";
+    case kVK_ANSI_L: return "L";
+    case kVK_ANSI_M: return "M";
+    case kVK_ANSI_N: return "N";
+    case kVK_ANSI_O: return "O";
+    case kVK_ANSI_P: return "P";
+    case kVK_ANSI_Q: return "Q";
+    case kVK_ANSI_R: return "R";
+    case kVK_ANSI_S: return "S";
+    case kVK_ANSI_T: return "T";
+    case kVK_ANSI_U: return "U";
+    case kVK_ANSI_V: return "V";
+    case kVK_ANSI_W: return "W";
+    case kVK_ANSI_X: return "X";
+    case kVK_ANSI_Y: return "Y";
+    case kVK_ANSI_Z: return "Z";
+    case kVK_ANSI_0: return "0";
+    case kVK_ANSI_1: return "1";
+    case kVK_ANSI_2: return "2";
+    case kVK_ANSI_3: return "3";
+    case kVK_ANSI_4: return "4";
+    case kVK_ANSI_5: return "5";
+    case kVK_ANSI_6: return "6";
+    case kVK_ANSI_7: return "7";
+    case kVK_ANSI_8: return "8";
+    case kVK_ANSI_9: return "9";
+    case kVK_F1: return "F1";
+    case kVK_F2: return "F2";
+    case kVK_F3: return "F3";
+    case kVK_F4: return "F4";
+    case kVK_F5: return "F5";
+    case kVK_F6: return "F6";
+    case kVK_F7: return "F7";
+    case kVK_F8: return "F8";
+    case kVK_F9: return "F9";
+    case kVK_F10: return "F10";
+    case kVK_F11: return "F11";
+    case kVK_F12: return "F12";
+    case kVK_Space: return "Space";
+    case kVK_Tab: return "Tab";
+    case kVK_Return: return "Enter";
+    case kVK_Delete: return "Backspace";
+    case kVK_ForwardDelete: return "Delete";
+    case kVK_Home: return "Home";
+    case kVK_End: return "End";
+    case kVK_PageUp: return "PageUp";
+    case kVK_PageDown: return "PageDown";
+    case kVK_UpArrow: return "Up";
+    case kVK_DownArrow: return "Down";
+    case kVK_LeftArrow: return "Left";
+    case kVK_RightArrow: return "Right";
+    case kVK_ANSI_Minus: return "-";
+    case kVK_ANSI_Equal: return "=";
+    case kVK_ANSI_LeftBracket: return "[";
+    case kVK_ANSI_RightBracket: return "]";
+    case kVK_ANSI_Backslash: return "\\";
+    case kVK_ANSI_Semicolon: return ";";
+    case kVK_ANSI_Quote: return "'";
+    case kVK_ANSI_Comma: return ",";
+    case kVK_ANSI_Period: return ".";
+    case kVK_ANSI_Slash: return "/";
+    case kVK_ANSI_Grave: return "`";
+    default: return {};
+  }
+}
+
 } // namespace
+
+@interface FissionHotkeyField : NSTextField {
+ @public
+  fission::ui::Hotkey hotkey_;
+  bool recording_;
+  std::function<void()> on_change_;
+}
+- (void)refreshDisplay;
+- (void)clearHotkey;
+@end
+
+@implementation FissionHotkeyField
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+- (BOOL)becomeFirstResponder {
+  recording_ = true;
+  [self refreshDisplay];
+  return YES;
+}
+- (BOOL)resignFirstResponder {
+  recording_ = false;
+  [self refreshDisplay];
+  return YES;
+}
+- (void)mouseDown:(NSEvent*)event {
+  (void)event;
+  [self.window makeFirstResponder:self];
+}
+- (void)keyDown:(NSEvent*)event {
+  if (!recording_) {
+    [super keyDown:event];
+    return;
+  }
+  unsigned short const code = event.keyCode;
+  if (code == kVK_Escape) {
+    [self.window makeFirstResponder:nil];
+    return;
+  }
+  NSEventModifierFlags const mods =
+      event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+  bool const ctrl = (mods & NSEventModifierFlagControl) != 0;
+  bool const alt = (mods & NSEventModifierFlagOption) != 0;
+  bool const shift = (mods & NSEventModifierFlagShift) != 0;
+  bool const super = (mods & NSEventModifierFlagCommand) != 0;
+  if (!ctrl && !alt && !shift && !super) {
+    if (code == kVK_Delete || code == kVK_ForwardDelete) {
+      [self clearHotkey];
+      [self.window makeFirstResponder:nil];
+    }
+    return;
+  }
+  std::string_view const key = CanonicalKeyFromKeyCode(code);
+  if (key.empty()) {
+    return;
+  }
+  hotkey_.ctrl = ctrl;
+  hotkey_.alt = alt;
+  hotkey_.shift = shift;
+  hotkey_.super = super;
+  hotkey_.key = std::string(key);
+  recording_ = false;
+  [self refreshDisplay];
+  if (on_change_) {
+    on_change_();
+  }
+  [self.window makeFirstResponder:nil];
+}
+- (void)clearHotkey {
+  hotkey_ = {};
+  recording_ = false;
+  [self refreshDisplay];
+  if (on_change_) {
+    on_change_();
+  }
+}
+- (void)refreshDisplay {
+  if (recording_) {
+    self.stringValue = @"Press shortcut\u2026";
+    self.textColor = [NSColor systemBlueColor];
+  } else {
+    self.stringValue = ToNSString(hotkey_.FormatForDisplay(true));
+    self.textColor =
+        hotkey_.valid() ? [NSColor labelColor] : [NSColor secondaryLabelColor];
+  }
+}
+@end
 
 @interface FissionOptionsDelegate
     : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate> {
@@ -188,6 +355,33 @@ class OptionsDialog::Impl {
                : fission::ui::ByteSizeScale::Kibibytes;
   }
 
+  void SetShowTrayIcon(bool show) {
+    show_tray_box_.state = show ? NSControlStateValueOn : NSControlStateValueOff;
+    close_to_tray_box_.enabled = show;
+  }
+
+  bool GetShowTrayIcon() const {
+    return show_tray_box_.state == NSControlStateValueOn;
+  }
+
+  void SetCloseToTray(bool close_to_tray) {
+    close_to_tray_box_.state =
+        close_to_tray ? NSControlStateValueOn : NSControlStateValueOff;
+  }
+
+  bool GetCloseToTray() const {
+    return close_to_tray_box_.state == NSControlStateValueOn;
+  }
+
+  void SetToggleHotkey(fission::ui::Hotkey const& hotkey) {
+    hotkey_field_->hotkey_ = hotkey;
+    [hotkey_field_ refreshDisplay];
+  }
+
+  fission::ui::Hotkey GetToggleHotkey() const {
+    return hotkey_field_->hotkey_;
+  }
+
   bool ShowModal(NSWindow* parent) {
     if (parent) {
       NSRect const p = parent.frame;
@@ -287,6 +481,12 @@ class OptionsDialog::Impl {
 
     NSTabView* tab_view = [[NSTabView alloc] init];
     tab_view.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSTabViewItem* general_tab =
+        [[NSTabViewItem alloc] initWithIdentifier:@"General"];
+    general_tab.label = @"General";
+    general_tab.view = CreateGeneralPage();
+    [tab_view addTabViewItem:general_tab];
 
     NSTabViewItem* volumes_tab =
         [[NSTabViewItem alloc] initWithIdentifier:@"Volumes"];
@@ -609,6 +809,101 @@ class OptionsDialog::Impl {
     return page;
   }
 
+  NSView* CreateGeneralPage() {
+    NSView* page = [[NSView alloc] init];
+
+    show_tray_box_ = [NSButton
+        checkboxWithTitle:@"Show menu bar icon"
+                   target:actions_.Make([this](id sender) {
+                     close_to_tray_box_.enabled =
+                         static_cast<NSButton*>(sender).state ==
+                         NSControlStateValueOn;
+                   })
+                   action:@selector(invoke:)];
+    show_tray_box_.state = NSControlStateValueOn;
+    show_tray_box_.translatesAutoresizingMaskIntoConstraints = NO;
+    [page addSubview:show_tray_box_];
+
+    close_to_tray_box_ = [NSButton
+        checkboxWithTitle:@"Keep running in background when window is closed"
+                   target:nil
+                   action:nil];
+    close_to_tray_box_.state = NSControlStateValueOn;
+    close_to_tray_box_.translatesAutoresizingMaskIntoConstraints = NO;
+    [page addSubview:close_to_tray_box_];
+
+    NSTextField* hotkey_label =
+        [NSTextField labelWithString:@"Toggle window hotkey:"];
+    hotkey_label.translatesAutoresizingMaskIntoConstraints = NO;
+    [page addSubview:hotkey_label];
+
+    hotkey_field_ = [[FissionHotkeyField alloc] init];
+    hotkey_field_.editable = NO;
+    hotkey_field_.selectable = NO;
+    hotkey_field_.bezeled = YES;
+    hotkey_field_.bezelStyle = NSTextFieldRoundedBezel;
+    hotkey_field_.alignment = NSTextAlignmentCenter;
+    hotkey_field_.translatesAutoresizingMaskIntoConstraints = NO;
+    [hotkey_field_ refreshDisplay];
+    [page addSubview:hotkey_field_];
+
+    NSButton* clear_button = [NSButton
+        buttonWithTitle:@"Clear"
+                 target:actions_.Make([this] { [hotkey_field_ clearHotkey]; })
+                 action:@selector(invoke:)];
+    clear_button.translatesAutoresizingMaskIntoConstraints = NO;
+    [page addSubview:clear_button];
+
+    NSTextField* hotkey_hint = MakeWrappingLabel(
+        @"Click the field and press a key combination with at least one "
+         "modifier (for example \u2303\u2325Space or \u2318\u21E7F). "
+         "Press Escape to cancel.");
+    [page addSubview:hotkey_hint];
+
+    [NSLayoutConstraint activateConstraints:@[
+      [show_tray_box_.topAnchor constraintEqualToAnchor:page.topAnchor
+                                               constant:16.0],
+      [show_tray_box_.leadingAnchor constraintEqualToAnchor:page.leadingAnchor
+                                                   constant:14.0],
+
+      [close_to_tray_box_.topAnchor
+          constraintEqualToAnchor:show_tray_box_.bottomAnchor
+                         constant:8.0],
+      [close_to_tray_box_.leadingAnchor
+          constraintEqualToAnchor:page.leadingAnchor
+                         constant:34.0],
+
+      [hotkey_label.topAnchor
+          constraintEqualToAnchor:close_to_tray_box_.bottomAnchor
+                         constant:22.0],
+      [hotkey_label.leadingAnchor constraintEqualToAnchor:page.leadingAnchor
+                                                 constant:14.0],
+
+      [hotkey_field_.centerYAnchor
+          constraintEqualToAnchor:hotkey_label.centerYAnchor],
+      [hotkey_field_.leadingAnchor
+          constraintEqualToAnchor:hotkey_label.trailingAnchor
+                         constant:8.0],
+      [hotkey_field_.widthAnchor constraintEqualToConstant:160.0],
+
+      [clear_button.centerYAnchor
+          constraintEqualToAnchor:hotkey_label.centerYAnchor],
+      [clear_button.leadingAnchor
+          constraintEqualToAnchor:hotkey_field_.trailingAnchor
+                         constant:8.0],
+
+      [hotkey_hint.topAnchor
+          constraintEqualToAnchor:hotkey_field_.bottomAnchor
+                         constant:8.0],
+      [hotkey_hint.leadingAnchor constraintEqualToAnchor:page.leadingAnchor
+                                                constant:14.0],
+      [hotkey_hint.trailingAnchor constraintEqualToAnchor:page.trailingAnchor
+                                                 constant:-14.0],
+    ]];
+
+    return page;
+  }
+
   NSView* CreateViewPage() {
     NSView* page = [[NSView alloc] init];
 
@@ -743,6 +1038,11 @@ class OptionsDialog::Impl {
   std::uint64_t files_ = 0;
   std::uint64_t directories_ = 0;
 
+  // General tab
+  NSButton* show_tray_box_ = nil;
+  NSButton* close_to_tray_box_ = nil;
+  FissionHotkeyField* hotkey_field_ = nil;
+
   // View tab
   bool rescan_requested_ = false;
   bool reset_columns_ = false;
@@ -810,6 +1110,30 @@ void OptionsDialog::SetSizeScale(fission::ui::ByteSizeScale scale) {
 
 fission::ui::ByteSizeScale OptionsDialog::GetSizeScale() const {
   return impl_->GetSizeScale();
+}
+
+void OptionsDialog::SetShowTrayIcon(bool show) {
+  impl_->SetShowTrayIcon(show);
+}
+
+bool OptionsDialog::GetShowTrayIcon() const {
+  return impl_->GetShowTrayIcon();
+}
+
+void OptionsDialog::SetCloseToTray(bool close_to_tray) {
+  impl_->SetCloseToTray(close_to_tray);
+}
+
+bool OptionsDialog::GetCloseToTray() const {
+  return impl_->GetCloseToTray();
+}
+
+void OptionsDialog::SetToggleHotkey(fission::ui::Hotkey const& hotkey) {
+  impl_->SetToggleHotkey(hotkey);
+}
+
+fission::ui::Hotkey OptionsDialog::GetToggleHotkey() const {
+  return impl_->GetToggleHotkey();
 }
 
 bool OptionsDialog::ShowModal(void* parent_window) {

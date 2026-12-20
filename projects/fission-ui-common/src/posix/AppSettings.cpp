@@ -200,6 +200,18 @@ AppSettings AppSettings::Load() {
     }
   }
 
+  if(auto sec = ini.find("General"); sec != ini.end()) {
+    if(auto it = sec->second.find("ShowTrayIcon"); it != sec->second.end()) {
+      settings.show_tray_icon = (it->second == "true" || it->second == "1");
+    }
+    if(auto it = sec->second.find("CloseToTray"); it != sec->second.end()) {
+      settings.close_to_tray = (it->second == "true" || it->second == "1");
+    }
+    if(auto it = sec->second.find("ToggleHotkey"); it != sec->second.end()) {
+      settings.toggle_hotkey = Hotkey::Parse(it->second);
+    }
+  }
+
   return settings;
 }
 
@@ -255,6 +267,11 @@ void AppSettings::Save() const {
     out << "Height=" << window_bounds->height << "\n";
     out << "Maximized=" << (window_bounds->maximized ? "true" : "false") << "\n";
   }
+
+  out << "\n[General]\n";
+  out << "ShowTrayIcon=" << (show_tray_icon ? "true" : "false") << "\n";
+  out << "CloseToTray=" << (close_to_tray ? "true" : "false") << "\n";
+  out << "ToggleHotkey=" << toggle_hotkey.ToString() << "\n";
 }
 
 } // namespace fission::ui

@@ -31,6 +31,9 @@ class MainWindow : public FissionSessionProvider {
   MainWindow& operator=(MainWindow const&) = delete;
 
   void Show();
+  void ShowAndActivate();
+  void ToggleVisible();
+  bool ShouldCloseToTray() const;
   void Shutdown();
 
   // Actions invoked from the application menu bar.

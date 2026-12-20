@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "fission/ui/Formatting.hpp"
+#include "fission/ui/Hotkey.hpp"
 #include "fission/ui/IndexSettings.hpp"
 #include "fission/ui/VolumeInformation.hpp"
 
@@ -50,6 +51,15 @@ class OptionsDialog {
 
   void SetSizeScale(fission::ui::ByteSizeScale scale);
   fission::ui::ByteSizeScale GetSizeScale() const;
+
+  void SetShowTrayIcon(bool show);
+  bool GetShowTrayIcon() const;
+
+  void SetCloseToTray(bool close_to_tray);
+  bool GetCloseToTray() const;
+
+  void SetToggleHotkey(fission::ui::Hotkey const& hotkey);
+  fission::ui::Hotkey GetToggleHotkey() const;
 
   // Shows the dialog modally centered over parent_window. Returns true on OK.
   bool ShowModal(void* parent_window);

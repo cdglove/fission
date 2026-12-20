@@ -55,7 +55,51 @@ enum ControlId : int {
   kIdRescanNow = 220,
   kIdResetColumns = 301,
   kIdSizeScale = 302,
+  kIdShowTrayIcon = 401,
+  kIdCloseToTray = 402,
+  kIdHotkeyEdit = 403,
+  kIdClearHotkey = 404,
 };
+
+std::string CanonicalKeyFromVk(UINT vk) {
+  if(vk >= 'A' && vk <= 'Z') {
+    return std::string(1, static_cast<char>(vk));
+  }
+  if(vk >= '0' && vk <= '9') {
+    return std::string(1, static_cast<char>(vk));
+  }
+  if(vk >= VK_F1 && vk <= VK_F12) {
+    return "F" + std::to_string(vk - VK_F1 + 1);
+  }
+  switch(vk) {
+    case VK_SPACE: return "Space";
+    case VK_TAB: return "Tab";
+    case VK_RETURN: return "Enter";
+    case VK_BACK: return "Backspace";
+    case VK_DELETE: return "Delete";
+    case VK_INSERT: return "Insert";
+    case VK_HOME: return "Home";
+    case VK_END: return "End";
+    case VK_PRIOR: return "PageUp";
+    case VK_NEXT: return "PageDown";
+    case VK_UP: return "Up";
+    case VK_DOWN: return "Down";
+    case VK_LEFT: return "Left";
+    case VK_RIGHT: return "Right";
+    case VK_OEM_MINUS: return "-";
+    case VK_OEM_PLUS: return "=";
+    case VK_OEM_4: return "[";
+    case VK_OEM_6: return "]";
+    case VK_OEM_5: return "\\";
+    case VK_OEM_1: return ";";
+    case VK_OEM_7: return "'";
+    case VK_OEM_COMMA: return ",";
+    case VK_OEM_PERIOD: return ".";
+    case VK_OEM_2: return "/";
+    case VK_OEM_3: return "`";
+    default: return {};
+  }
+}
 
 enum VolumeIcon : int {
   kIconInternal = 0,
@@ -166,6 +210,30 @@ class OptionsDialog::Impl {
 
   ByteSizeScale GetSizeScale() const {
     return size_scale_;
+  }
+
+  void SetShowTrayIcon(bool show) {
+    show_tray_icon_ = show;
+  }
+
+  bool GetShowTrayIcon() const {
+    return show_tray_icon_;
+  }
+
+  void SetCloseToTray(bool close_to_tray) {
+    close_to_tray_ = close_to_tray;
+  }
+
+  bool GetCloseToTray() const {
+    return close_to_tray_;
+  }
+
+  void SetToggleHotkey(fission::ui::Hotkey const& hotkey) {
+    toggle_hotkey_ = hotkey;
+  }
+
+  fission::ui::Hotkey GetToggleHotkey() const {
+    return toggle_hotkey_;
   }
 
   bool ShowModal(HWND parent) {
@@ -340,6 +408,18 @@ class OptionsDialog::Impl {
           EnableWindow(reset_button_, FALSE);
           return 0;
         }
+        if(id == kIdShowTrayIcon) {
+          bool const checked =
+              SendMessageW(show_tray_box_, BM_GETCHECK, 0, 0) == BST_CHECKED;
+          EnableWindow(close_to_tray_box_, checked ? TRUE : FALSE);
+          return 0;
+        }
+        if(id == kIdClearHotkey) {
+          toggle_hotkey_ = {};
+          hotkey_recording_ = false;
+          UpdateHotkeyDisplay();
+          return 0;
+        }
         if(id == kIdFileSize || id == kIdDirSize || id == kIdModDate ||
            id == kIdCreDate || id == kIdAccDate ||
            (id >= kIdFastSortBase &&
@@ -395,10 +475,12 @@ class OptionsDialog::Impl {
       ti.pszText = const_cast<LPWSTR>(title);
       TabCtrl_InsertItem(tab_hwnd_, idx, &ti);
     };
-    add_tab(0, L"Volumes");
-    add_tab(1, L"Indexes");
-    add_tab(2, L"View");
+    add_tab(0, L"General");
+    add_tab(1, L"Volumes");
+    add_tab(2, L"Indexes");
+    add_tab(3, L"View");
 
+    BuildGeneralPage();
     BuildVolumesPage();
     BuildIndexesPage();
     BuildViewPage();
@@ -450,6 +532,216 @@ class OptionsDialog::Impl {
         nullptr,
         GetModuleHandleW(nullptr),
         nullptr);
+  }
+
+  static LRESULT CALLBACK HotkeyEditSubclassProc(
+      HWND hwnd,
+      UINT msg,
+      WPARAM wparam,
+      LPARAM lparam,
+      UINT_PTR /*subclass_id*/,
+      DWORD_PTR ref_data) {
+    auto* self = reinterpret_cast<Impl*>(ref_data);
+    switch(msg) {
+      case WM_SETFOCUS:
+        self->hotkey_recording_ = true;
+        self->UpdateHotkeyDisplay();
+        break;
+      case WM_KILLFOCUS:
+        self->hotkey_recording_ = false;
+        self->UpdateHotkeyDisplay();
+        break;
+      case WM_GETDLGCODE:
+        return DLGC_WANTALLKEYS;
+      case WM_KEYDOWN:
+      case WM_SYSKEYDOWN: {
+        UINT const vk = static_cast<UINT>(wparam);
+        if(vk == VK_ESCAPE) {
+          self->hotkey_recording_ = false;
+          self->UpdateHotkeyDisplay();
+          SetFocus(self->hwnd_);
+          return 0;
+        }
+        bool const ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        bool const alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+        bool const shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        bool const win = ((GetKeyState(VK_LWIN) & 0x8000) != 0) ||
+                         ((GetKeyState(VK_RWIN) & 0x8000) != 0);
+        if(!ctrl && !alt && !shift && !win) {
+          if(vk == VK_BACK || vk == VK_DELETE) {
+            self->toggle_hotkey_ = {};
+            self->hotkey_recording_ = false;
+            self->UpdateHotkeyDisplay();
+            SetFocus(self->hwnd_);
+          }
+          return 0;
+        }
+        std::string key = CanonicalKeyFromVk(vk);
+        if(!key.empty()) {
+          self->toggle_hotkey_.ctrl = ctrl;
+          self->toggle_hotkey_.alt = alt;
+          self->toggle_hotkey_.shift = shift;
+          self->toggle_hotkey_.super = win;
+          self->toggle_hotkey_.key = std::move(key);
+          self->hotkey_recording_ = false;
+          self->UpdateHotkeyDisplay();
+          SetFocus(self->hwnd_);
+        }
+        return 0;
+      }
+      case WM_CHAR:
+      case WM_SYSCHAR:
+        return 0;
+      case WM_NCDESTROY:
+        RemoveWindowSubclass(hwnd, &Impl::HotkeyEditSubclassProc, 1);
+        break;
+      default:
+        break;
+    }
+    return DefSubclassProc(hwnd, msg, wparam, lparam);
+  }
+
+  void UpdateHotkeyDisplay() {
+    if(!hotkey_edit_) {
+      return;
+    }
+    if(hotkey_recording_) {
+      SetWindowTextW(hotkey_edit_, L"Press shortcut...");
+    }
+    else {
+      SetWindowTextW(
+          hotkey_edit_,
+          Utf8ToWide(toggle_hotkey_.FormatForDisplay(false)).c_str());
+    }
+  }
+
+  void BuildGeneralPage() {
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    general_page_ = CreateWindowExW(
+        0,
+        kPageClassName,
+        L"",
+        WS_CHILD | WS_VISIBLE,
+        0,
+        0,
+        100,
+        100,
+        hwnd_,
+        nullptr,
+        inst,
+        nullptr);
+
+    int const pad = ScaleDip(14, dpi_);
+    int const row_h = ScaleDip(24, dpi_);
+
+    show_tray_box_ = CreateWindowExW(
+        0,
+        L"BUTTON",
+        L"Show system tray icon",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        pad,
+        pad,
+        ScaleDip(360, dpi_),
+        row_h,
+        general_page_,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdShowTrayIcon)),
+        inst,
+        nullptr);
+    SendMessageW(show_tray_box_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    SendMessageW(
+        show_tray_box_,
+        BM_SETCHECK,
+        show_tray_icon_ ? BST_CHECKED : BST_UNCHECKED,
+        0);
+
+    close_to_tray_box_ = CreateWindowExW(
+        0,
+        L"BUTTON",
+        L"Keep running in background when window is closed",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        pad + ScaleDip(20, dpi_),
+        pad + row_h + ScaleDip(4, dpi_),
+        ScaleDip(400, dpi_),
+        row_h,
+        general_page_,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdCloseToTray)),
+        inst,
+        nullptr);
+    SendMessageW(close_to_tray_box_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    SendMessageW(
+        close_to_tray_box_,
+        BM_SETCHECK,
+        close_to_tray_ ? BST_CHECKED : BST_UNCHECKED,
+        0);
+    EnableWindow(close_to_tray_box_, show_tray_icon_ ? TRUE : FALSE);
+
+    int const hk_y = pad + 2 * row_h + ScaleDip(24, dpi_);
+    HWND hk_lbl = CreateWindowExW(
+        0,
+        L"STATIC",
+        L"Toggle window hotkey:",
+        WS_CHILD | WS_VISIBLE,
+        pad,
+        hk_y + ScaleDip(3, dpi_),
+        ScaleDip(145, dpi_),
+        ScaleDip(20, dpi_),
+        general_page_,
+        nullptr,
+        inst,
+        nullptr);
+    SendMessageW(hk_lbl, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+
+    hotkey_edit_ = CreateWindowExW(
+        WS_EX_CLIENTEDGE,
+        L"EDIT",
+        L"",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_READONLY | ES_CENTER,
+        pad + ScaleDip(150, dpi_),
+        hk_y,
+        ScaleDip(170, dpi_),
+        ScaleDip(24, dpi_),
+        general_page_,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdHotkeyEdit)),
+        inst,
+        nullptr);
+    SendMessageW(hotkey_edit_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    SetWindowSubclass(
+        hotkey_edit_,
+        &Impl::HotkeyEditSubclassProc,
+        1,
+        reinterpret_cast<DWORD_PTR>(this));
+    UpdateHotkeyDisplay();
+
+    HWND clear_btn = CreateWindowExW(
+        0,
+        L"BUTTON",
+        L"Clear",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        pad + ScaleDip(328, dpi_),
+        hk_y - ScaleDip(1, dpi_),
+        ScaleDip(70, dpi_),
+        ScaleDip(26, dpi_),
+        general_page_,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdClearHotkey)),
+        inst,
+        nullptr);
+    SendMessageW(clear_btn, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+
+    HWND hint = CreateWindowExW(
+        0,
+        L"STATIC",
+        L"Click the field and press a key combination with at least one "
+        L"modifier (for example Ctrl+Alt+Space). Press Escape to cancel.",
+        WS_CHILD | WS_VISIBLE | SS_LEFT,
+        pad,
+        hk_y + ScaleDip(34, dpi_),
+        ScaleDip(500, dpi_),
+        ScaleDip(36, dpi_),
+        general_page_,
+        nullptr,
+        inst,
+        nullptr);
+    SendMessageW(hint, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
   }
 
   void BuildVolumesPage() {
@@ -852,7 +1144,7 @@ class OptionsDialog::Impl {
     int const pw = page_rc.right - page_rc.left;
     int const ph = page_rc.bottom - page_rc.top;
 
-    for(HWND page : {volumes_page_, indexes_page_, view_page_}) {
+    for(HWND page : {general_page_, volumes_page_, indexes_page_, view_page_}) {
       if(page) {
         MoveWindow(page, page_rc.left, page_rc.top, pw, ph, TRUE);
       }
@@ -880,9 +1172,10 @@ class OptionsDialog::Impl {
 
   void ShowActiveTab() {
     int const sel = TabCtrl_GetCurSel(tab_hwnd_);
-    ShowWindow(volumes_page_, sel == 0 ? SW_SHOW : SW_HIDE);
-    ShowWindow(indexes_page_, sel == 1 ? SW_SHOW : SW_HIDE);
-    ShowWindow(view_page_, sel == 2 ? SW_SHOW : SW_HIDE);
+    ShowWindow(general_page_, sel == 0 ? SW_SHOW : SW_HIDE);
+    ShowWindow(volumes_page_, sel == 1 ? SW_SHOW : SW_HIDE);
+    ShowWindow(indexes_page_, sel == 2 ? SW_SHOW : SW_HIDE);
+    ShowWindow(view_page_, sel == 3 ? SW_SHOW : SW_HIDE);
   }
 
   fission::ui::IndexSettings ReadIndexControls() const {
@@ -965,6 +1258,10 @@ class OptionsDialog::Impl {
     size_scale_ = (sel == static_cast<LRESULT>(ByteSizeScale::LargestUnit))
                       ? ByteSizeScale::LargestUnit
                       : ByteSizeScale::Kibibytes;
+    show_tray_icon_ =
+        SendMessageW(show_tray_box_, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    close_to_tray_ =
+        SendMessageW(close_to_tray_box_, BM_GETCHECK, 0, 0) == BST_CHECKED;
   }
 
   HWND parent_ = nullptr;
@@ -976,6 +1273,16 @@ class OptionsDialog::Impl {
   HFONT font_ = nullptr;
   HFONT bold_font_ = nullptr;
   UINT dpi_ = USER_DEFAULT_SCREEN_DPI;
+
+  // General tab
+  HWND general_page_ = nullptr;
+  HWND show_tray_box_ = nullptr;
+  HWND close_to_tray_box_ = nullptr;
+  HWND hotkey_edit_ = nullptr;
+  bool show_tray_icon_ = true;
+  bool close_to_tray_ = true;
+  bool hotkey_recording_ = false;
+  fission::ui::Hotkey toggle_hotkey_;
 
   // Volumes tab
   HWND volumes_page_ = nullptr;
@@ -1059,6 +1366,30 @@ void OptionsDialog::SetSizeScale(ByteSizeScale scale) {
 
 ByteSizeScale OptionsDialog::GetSizeScale() const {
   return impl_->GetSizeScale();
+}
+
+void OptionsDialog::SetShowTrayIcon(bool show) {
+  impl_->SetShowTrayIcon(show);
+}
+
+bool OptionsDialog::GetShowTrayIcon() const {
+  return impl_->GetShowTrayIcon();
+}
+
+void OptionsDialog::SetCloseToTray(bool close_to_tray) {
+  impl_->SetCloseToTray(close_to_tray);
+}
+
+bool OptionsDialog::GetCloseToTray() const {
+  return impl_->GetCloseToTray();
+}
+
+void OptionsDialog::SetToggleHotkey(fission::ui::Hotkey const& hotkey) {
+  impl_->SetToggleHotkey(hotkey);
+}
+
+fission::ui::Hotkey OptionsDialog::GetToggleHotkey() const {
+  return impl_->GetToggleHotkey();
 }
 
 bool OptionsDialog::ShowModal(void* parent_hwnd) {

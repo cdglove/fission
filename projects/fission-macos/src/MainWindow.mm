@@ -32,6 +32,7 @@
 #include <boost/system/error_code.hpp>
 
 #include "CallbackTarget.hpp"
+#include "GlobalHotkey.hpp"
 #include "OptionsDialog.hpp"
 #include "RecordListView.hpp"
 #include "absl/log/log.h"
@@ -190,6 +191,8 @@ class MainWindow::Impl {
 
     [window_ makeFirstResponder:search_field_];
 
+    ApplyTrayAndHotkeySettings();
+
     auto alive_flag = alive_;
     dispatch_async(dispatch_get_main_queue(), ^{
       if (alive_flag->load(std::memory_order_acquire) && !shut_down_ &&
@@ -213,12 +216,55 @@ class MainWindow::Impl {
     [window_ makeKeyAndOrderFront:nil];
   }
 
+  void ShowAndActivate() {
+    if (shut_down_) {
+      return;
+    }
+    [NSApp unhide:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    if (window_.isMiniaturized) {
+      [window_ deminiaturize:nil];
+    }
+    [window_ makeKeyAndOrderFront:nil];
+    [window_ makeFirstResponder:search_field_];
+    if (NSText* editor = [window_ fieldEditor:NO forObject:search_field_]) {
+      [editor selectAll:nil];
+    }
+  }
+
+  void ToggleVisible() {
+    if (shut_down_) {
+      return;
+    }
+    if (window_.isVisible && [NSApp isActive] && window_.isKeyWindow) {
+      [window_ orderOut:nil];
+      [NSApp hide:nil];
+    } else {
+      ShowAndActivate();
+    }
+  }
+
+  bool ShouldCloseToTray() const {
+    return settings_.show_tray_icon && settings_.close_to_tray;
+  }
+
+  bool OnWindowShouldClose() {
+    if (ShouldCloseToTray()) {
+      [window_ orderOut:nil];
+      return false;
+    }
+    return true;
+  }
+
   void Shutdown() {
     if (shut_down_) {
       return;
     }
     shut_down_ = true;
     alive_->store(false, std::memory_order_release);
+
+    global_hotkey_.Unregister();
+    RemoveStatusItem();
 
     [memory_timer_ invalidate];
     memory_timer_ = nil;
@@ -264,6 +310,9 @@ class MainWindow::Impl {
           db->directory_count());
     }
     options.SetSizeScale(settings_.size_scale);
+    options.SetShowTrayIcon(settings_.show_tray_icon);
+    options.SetCloseToTray(settings_.close_to_tray);
+    options.SetToggleHotkey(settings_.toggle_hotkey);
 
     if (options.ShowModal((__bridge void*)window_)) {
       session_->SetSelectedVolumes(options.GetCheckedVolumes());
@@ -278,6 +327,11 @@ class MainWindow::Impl {
       }
       settings_.size_scale = options.GetSizeScale();
       record_list_->SetSizeScale(settings_.size_scale);
+
+      settings_.show_tray_icon = options.GetShowTrayIcon();
+      settings_.close_to_tray = options.GetCloseToTray();
+      settings_.toggle_hotkey = options.GetToggleHotkey();
+      ApplyTrayAndHotkeySettings();
 
       settings_.mount_points = session_->GetSelectedMountPoints();
       settings_.index = session_->GetIndexSettings();
@@ -630,9 +684,100 @@ class MainWindow::Impl {
   FissionCallbackTarget* poll_timer_target_ = nil;
   std::function<void()> poll_timer_callback_;
 
+  void ApplyTrayAndHotkeySettings() {
+    if (settings_.show_tray_icon) {
+      EnsureStatusItem();
+    } else {
+      RemoveStatusItem();
+    }
+    if (!global_hotkey_.Register(settings_.toggle_hotkey, [this] {
+          ToggleVisible();
+        })) {
+      LOG(WARNING) << "Could not register global hotkey: "
+                   << settings_.toggle_hotkey.ToString();
+    }
+  }
+
+  void EnsureStatusItem() {
+    if (status_item_) {
+      return;
+    }
+    status_item_ = [[NSStatusBar systemStatusBar]
+        statusItemWithLength:NSVariableStatusItemLength];
+    NSStatusBarButton* button = status_item_.button;
+    NSImage* icon = [NSImage imageWithSystemSymbolName:@"magnifyingglass"
+                              accessibilityDescription:@"Fission"];
+    if (icon) {
+      [icon setTemplate:YES];
+      button.image = icon;
+    } else {
+      button.title = @"F";
+    }
+    button.toolTip = @"Fission";
+    button.target = actions_.Make([this](id) { OnStatusItemClicked(); });
+    button.action = @selector(invoke:);
+    [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+  }
+
+  void RemoveStatusItem() {
+    if (status_item_) {
+      [[NSStatusBar systemStatusBar] removeStatusItem:status_item_];
+      status_item_ = nil;
+    }
+  }
+
+  void OnStatusItemClicked() {
+    NSEvent* event = [NSApp currentEvent];
+    bool const right_click =
+        event &&
+        (event.type == NSEventTypeRightMouseUp ||
+         (event.modifierFlags & NSEventModifierFlagControl) != 0);
+    if (!right_click) {
+      ToggleVisible();
+      return;
+    }
+    ShowStatusItemMenu();
+  }
+
+  void ShowStatusItemMenu() {
+    if (!status_item_ || !status_item_.button) {
+      return;
+    }
+    NSMenu* menu = [[NSMenu alloc] init];
+    status_menu_actions_.Clear();
+    auto add_item = [&](NSString* title, std::function<void()> cb) {
+      NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
+                                                    action:@selector(invoke:)
+                                             keyEquivalent:@""];
+      item.target = status_menu_actions_.Make(std::move(cb));
+      [menu addItem:item];
+      return item;
+    };
+
+    bool const shown = window_.isVisible && [NSApp isActive];
+    add_item(shown ? @"Hide Fission" : @"Show Fission", [this] {
+      ToggleVisible();
+    });
+    [menu addItem:[NSMenuItem separatorItem]];
+    add_item(@"Settings\u2026", [this] {
+      ShowAndActivate();
+      ShowSettings();
+    });
+    [menu addItem:[NSMenuItem separatorItem]];
+    add_item(@"Quit Fission", [] { [NSApp terminate:nil]; });
+
+    NSStatusBarButton* button = status_item_.button;
+    [menu popUpMenuPositioningItem:nil
+                        atLocation:NSMakePoint(0, button.bounds.size.height + 4)
+                            inView:button];
+  }
+
   // Backend state
   DatabaseOperator::FilterOptions filter_options_;
   fission::ui::AppSettings settings_;
+  NSStatusItem* status_item_ = nil;
+  fission::macos::ActionRegistry status_menu_actions_;
+  GlobalHotkey global_hotkey_;
   std::unique_ptr<fission::ui::LogWindowSink> log_sink_;
   std::unique_ptr<DatabaseOperator> db_operator_;
   std::unique_ptr<FissionSession> session_;
@@ -642,6 +787,10 @@ class MainWindow::Impl {
 @implementation FissionMainWindowDelegate
 - (void)controlTextDidChange:(NSNotification*)notification {
   impl_->OnControlTextDidChange(notification.object);
+}
+- (BOOL)windowShouldClose:(NSWindow*)sender {
+  (void)sender;
+  return impl_->OnWindowShouldClose() ? YES : NO;
 }
 - (void)windowWillClose:(NSNotification*)notification {
   (void)notification;
@@ -713,6 +862,18 @@ MainWindow::~MainWindow() = default;
 
 void MainWindow::Show() {
   impl_->Show();
+}
+
+void MainWindow::ShowAndActivate() {
+  impl_->ShowAndActivate();
+}
+
+void MainWindow::ToggleVisible() {
+  impl_->ToggleVisible();
+}
+
+bool MainWindow::ShouldCloseToTray() const {
+  return impl_->ShouldCloseToTray();
 }
 
 void MainWindow::Shutdown() {

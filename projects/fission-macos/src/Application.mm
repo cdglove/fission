@@ -15,6 +15,8 @@
 
 #import <Cocoa/Cocoa.h>
 
+#include <unistd.h>
+
 #include <memory>
 #include <string>
 #include <string_view>
@@ -26,6 +28,34 @@
 #include "absl/log/log.h"
 #include "fission/ui/MemoryCategory.hpp"
 #include "fission/ui/SessionLog.hpp"
+
+namespace {
+
+NSString* const kActivateNotificationName = @"com.cdglove.fission.activate";
+
+bool ActivateExistingInstance() {
+  pid_t const self_pid = getpid();
+  NSString* bundle_id = NSBundle.mainBundle.bundleIdentifier;
+  if (!bundle_id || bundle_id.length == 0) {
+    bundle_id = @"com.cdglove.fission";
+  }
+  NSArray<NSRunningApplication*>* running = [NSRunningApplication
+      runningApplicationsWithBundleIdentifier:bundle_id];
+  for (NSRunningApplication* other in running) {
+    if (other.processIdentifier != self_pid) {
+      [[NSDistributedNotificationCenter defaultCenter]
+          postNotificationName:kActivateNotificationName
+                        object:nil
+                      userInfo:nil
+            deliverImmediately:YES];
+      [other activateWithOptions:NSApplicationActivateAllWindows];
+      return true;
+    }
+  }
+  return false;
+}
+
+} // namespace
 
 @interface FissionAppDelegate : NSObject <NSApplicationDelegate> {
  @public
@@ -45,6 +75,10 @@ class Application::Impl {
         if (arg == "--verbose" || arg == "-v") {
           verbose_ = true;
         }
+      }
+
+      if (ActivateExistingInstance()) {
+        return 0;
       }
 
       NSApplication* app = [NSApplication sharedApplication];
@@ -70,12 +104,37 @@ class Application::Impl {
     main_window_->Show();
     [NSApp activateIgnoringOtherApps:YES];
 
+    activate_observer_ = [[NSDistributedNotificationCenter defaultCenter]
+        addObserverForName:kActivateNotificationName
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification*) {
+                  if (main_window_) {
+                    main_window_->ShowAndActivate();
+                  }
+                }];
+
     if (!session_log_->error().empty()) {
       LOG(WARNING) << session_log_->error();
     }
   }
 
+  bool ShouldTerminateAfterLastWindowClosed() const {
+    return main_window_ ? !main_window_->ShouldCloseToTray() : true;
+  }
+
+  void OnReopen() {
+    if (main_window_) {
+      main_window_->ShowAndActivate();
+    }
+  }
+
   void OnWillTerminate() {
+    if (activate_observer_) {
+      [[NSDistributedNotificationCenter defaultCenter]
+          removeObserver:activate_observer_];
+      activate_observer_ = nil;
+    }
     if (main_window_) {
       main_window_->Shutdown();
       main_window_.reset();
@@ -248,6 +307,7 @@ class Application::Impl {
   bool verbose_ = false;
   fission::macos::ActionRegistry actions_;
   FissionAppDelegate* delegate_ = nil;
+  id activate_observer_ = nil;
   std::unique_ptr<MainWindow> main_window_;
   std::unique_ptr<fission::ui::SessionLog> session_log_;
 };
@@ -260,6 +320,13 @@ class Application::Impl {
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:
     (NSApplication*)sender {
   (void)sender;
+  return impl_->ShouldTerminateAfterLastWindowClosed() ? YES : NO;
+}
+- (BOOL)applicationShouldHandleReopen:(NSApplication*)sender
+                    hasVisibleWindows:(BOOL)flag {
+  (void)sender;
+  (void)flag;
+  impl_->OnReopen();
   return YES;
 }
 - (void)applicationWillTerminate:(NSNotification*)notification {

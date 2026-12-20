@@ -25,6 +25,7 @@ add_executable(
   test-fission-ui-common.cpp
   test-fission-ui-DatabaseUpdater.cpp
   test-fission-ui-FissionSession.cpp
+  test-fission-ui-Hotkey.cpp
   test-fission-ui-IndexSettings.cpp
   test-fission-ui-RecordListColumns.cpp
   test-fission-ui-RecordViewCache.cpp)

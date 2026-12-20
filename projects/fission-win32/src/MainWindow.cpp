@@ -38,6 +38,7 @@
 #include "OptionsDialog.hpp"
 #include "RecordListView.hpp"
 #include "Win32Util.hpp"
+#include "absl/log/log.h"
 #include "fission/ui/AppSettings.hpp"
 #include "fission/ui/DatabaseOperator.hpp"
 #include "fission/ui/LogWindowSink.hpp"
@@ -53,17 +54,66 @@ using fission::win32::CreateMonoFont;
 using fission::win32::CreateTooltipControl;
 using fission::win32::CreateUiFont;
 using fission::win32::GetWindowDpi;
+using fission::win32::kActivateMessageName;
+using fission::win32::kMainWindowClassName;
 using fission::win32::kWmLogLine;
 using fission::win32::kWmPostCallback;
+using fission::win32::kWmTrayIcon;
 using fission::win32::MeasureTextWidth;
 using fission::win32::ScaleDip;
 using fission::win32::Utf8ToWide;
 using fission::win32::WideToUtf8;
 
-constexpr wchar_t const* kMainClassName = L"FissionMainWindow";
+constexpr wchar_t const* kMainClassName = kMainWindowClassName;
 constexpr UINT_PTR kTimerPoll = 1;
 constexpr UINT_PTR kTimerMemory = 2;
 constexpr UINT kMemoryUpdateIntervalMs = 2000;
+constexpr UINT kTrayIconId = 1;
+constexpr int kToggleHotkeyId = 1;
+
+std::optional<UINT> VkFromCanonicalKey(std::string_view key) {
+  if(key.size() == 1) {
+    char const c = key[0];
+    if((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+      return static_cast<UINT>(c);
+    }
+    switch(c) {
+      case '-': return VK_OEM_MINUS;
+      case '=': return VK_OEM_PLUS;
+      case '[': return VK_OEM_4;
+      case ']': return VK_OEM_6;
+      case '\\': return VK_OEM_5;
+      case ';': return VK_OEM_1;
+      case '\'': return VK_OEM_7;
+      case ',': return VK_OEM_COMMA;
+      case '.': return VK_OEM_PERIOD;
+      case '/': return VK_OEM_2;
+      case '`': return VK_OEM_3;
+      default: return std::nullopt;
+    }
+  }
+  if(key.size() >= 2 && key[0] == 'F') {
+    int const num = std::atoi(std::string(key.substr(1)).c_str());
+    if(num >= 1 && num <= 12) {
+      return static_cast<UINT>(VK_F1 + (num - 1));
+    }
+  }
+  if(key == "Space") return VK_SPACE;
+  if(key == "Tab") return VK_TAB;
+  if(key == "Enter") return VK_RETURN;
+  if(key == "Backspace") return VK_BACK;
+  if(key == "Delete") return VK_DELETE;
+  if(key == "Insert") return VK_INSERT;
+  if(key == "Home") return VK_HOME;
+  if(key == "End") return VK_END;
+  if(key == "PageUp") return VK_PRIOR;
+  if(key == "PageDown") return VK_NEXT;
+  if(key == "Up") return VK_UP;
+  if(key == "Down") return VK_DOWN;
+  if(key == "Left") return VK_LEFT;
+  if(key == "Right") return VK_RIGHT;
+  return std::nullopt;
+}
 
 enum ControlId : int {
   kIdSearchEdit = 1001,
@@ -84,6 +134,7 @@ enum MenuId : UINT {
   kIdmAbout = 2009,
   kIdmOpenLogFolder = 2010,
   kIdmOpenDaemonLogFolder = 2011,
+  kIdmTrayToggle = 2012,
 };
 
 enum StatusField : int {
@@ -204,6 +255,10 @@ class MainWindow::Impl {
     SetTimer(hwnd_, kTimerMemory, kMemoryUpdateIntervalMs, nullptr);
 
     SetFocus(search_hwnd_);
+
+    wm_activate_ = RegisterWindowMessageW(kActivateMessageName);
+    wm_taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
+    ApplyTrayAndHotkeySettings();
 
     // Defer session startup until the message loop begins.
     Post([this] {
@@ -489,7 +544,20 @@ class MainWindow::Impl {
         }
         return 0;
       }
+      case kWmTrayIcon:
+        OnTrayIconEvent(lparam);
+        return 0;
+      case WM_HOTKEY:
+        if(wparam == kToggleHotkeyId) {
+          ToggleVisible();
+          return 0;
+        }
+        break;
       case WM_CLOSE:
+        if(!quitting_ && settings_.show_tray_icon && settings_.close_to_tray) {
+          ShowWindow(hwnd_, SW_HIDE);
+          return 0;
+        }
         Shutdown();
         DestroyWindow(hwnd_);
         return 0;
@@ -497,6 +565,17 @@ class MainWindow::Impl {
         PostQuitMessage(0);
         return 0;
       default:
+        if(wm_activate_ != 0 && msg == wm_activate_) {
+          ShowAndActivate();
+          return 0;
+        }
+        if(wm_taskbar_created_ != 0 && msg == wm_taskbar_created_) {
+          tray_icon_added_ = false;
+          if(settings_.show_tray_icon) {
+            EnsureTrayIcon();
+          }
+          return 0;
+        }
         break;
     }
     return DefWindowProcW(hwnd_, msg, wparam, lparam);
@@ -667,7 +746,11 @@ class MainWindow::Impl {
   LRESULT OnMenuCommand(UINT id) {
     switch(id) {
       case kIdmExit:
+        quitting_ = true;
         PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+        return 0;
+      case kIdmTrayToggle:
+        ToggleVisible();
         return 0;
       case kIdmViewLogWindow: {
         log_visible_ = !log_visible_;
@@ -781,6 +864,9 @@ class MainWindow::Impl {
           db->directory_count());
     }
     options.SetSizeScale(settings_.size_scale);
+    options.SetShowTrayIcon(settings_.show_tray_icon);
+    options.SetCloseToTray(settings_.close_to_tray);
+    options.SetToggleHotkey(settings_.toggle_hotkey);
 
     if(options.ShowModal(hwnd_)) {
       session_->SetSelectedVolumes(options.GetCheckedVolumes());
@@ -795,6 +881,11 @@ class MainWindow::Impl {
       }
       settings_.size_scale = options.GetSizeScale();
       record_list_->SetSizeScale(settings_.size_scale);
+
+      settings_.show_tray_icon = options.GetShowTrayIcon();
+      settings_.close_to_tray = options.GetCloseToTray();
+      settings_.toggle_hotkey = options.GetToggleHotkey();
+      ApplyTrayAndHotkeySettings();
 
       settings_.mount_points = session_->GetSelectedMountPoints();
       settings_.index = session_->GetIndexSettings();
@@ -870,12 +961,177 @@ class MainWindow::Impl {
     SendMessageW(status_tooltip_, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
   }
 
+  void ShowAndActivate() {
+    if(shut_down_ || !hwnd_) {
+      return;
+    }
+    if(IsIconic(hwnd_)) {
+      ShowWindow(hwnd_, SW_RESTORE);
+    }
+    else {
+      ShowWindow(hwnd_, SW_SHOW);
+    }
+    SetForegroundWindow(hwnd_);
+    SetFocus(search_hwnd_);
+    SendMessageW(search_hwnd_, EM_SETSEL, 0, -1);
+  }
+
+  void ToggleVisible() {
+    if(shut_down_ || !hwnd_) {
+      return;
+    }
+    if(IsWindowVisible(hwnd_) && !IsIconic(hwnd_) && GetForegroundWindow() == hwnd_) {
+      ShowWindow(hwnd_, SW_HIDE);
+    }
+    else {
+      ShowAndActivate();
+    }
+  }
+
+  void ApplyTrayAndHotkeySettings() {
+    if(settings_.show_tray_icon) {
+      EnsureTrayIcon();
+    }
+    else {
+      RemoveTrayIcon();
+    }
+
+    if(hotkey_registered_ && hwnd_) {
+      UnregisterHotKey(hwnd_, kToggleHotkeyId);
+      hotkey_registered_ = false;
+    }
+    if(settings_.toggle_hotkey.valid() && hwnd_) {
+      if(auto const vk = VkFromCanonicalKey(settings_.toggle_hotkey.key)) {
+        UINT mods = MOD_NOREPEAT;
+        if(settings_.toggle_hotkey.ctrl) mods |= MOD_CONTROL;
+        if(settings_.toggle_hotkey.alt) mods |= MOD_ALT;
+        if(settings_.toggle_hotkey.shift) mods |= MOD_SHIFT;
+        if(settings_.toggle_hotkey.super) mods |= MOD_WIN;
+        if(RegisterHotKey(hwnd_, kToggleHotkeyId, mods, *vk)) {
+          hotkey_registered_ = true;
+        }
+        else {
+          LOG(WARNING) << "RegisterHotKey(" << settings_.toggle_hotkey.ToString()
+                       << ") failed: " << GetLastError();
+        }
+      }
+    }
+  }
+
+  void EnsureTrayIcon() {
+    if(tray_icon_added_ || !hwnd_) {
+      return;
+    }
+    if(!tray_icon_) {
+      HINSTANCE inst = GetModuleHandleW(nullptr);
+      tray_icon_ = static_cast<HICON>(LoadImageW(
+          inst,
+          L"aaaaaaaa",
+          IMAGE_ICON,
+          GetSystemMetrics(SM_CXSMICON),
+          GetSystemMetrics(SM_CYSMICON),
+          LR_DEFAULTCOLOR));
+      if(!tray_icon_) {
+        tray_icon_ = LoadIconW(nullptr, IDI_APPLICATION);
+        tray_icon_owned_ = false;
+      }
+      else {
+        tray_icon_owned_ = true;
+      }
+    }
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd_;
+    nid.uID = kTrayIconId;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    nid.uCallbackMessage = kWmTrayIcon;
+    nid.hIcon = tray_icon_;
+    wcscpy_s(nid.szTip, L"Fission");
+    if(Shell_NotifyIconW(NIM_ADD, &nid)) {
+      nid.uVersion = NOTIFYICON_VERSION_4;
+      Shell_NotifyIconW(NIM_SETVERSION, &nid);
+      tray_icon_added_ = true;
+    }
+  }
+
+  void RemoveTrayIcon() {
+    if(tray_icon_added_ && hwnd_) {
+      NOTIFYICONDATAW nid = {};
+      nid.cbSize = sizeof(nid);
+      nid.hWnd = hwnd_;
+      nid.uID = kTrayIconId;
+      Shell_NotifyIconW(NIM_DELETE, &nid);
+      tray_icon_added_ = false;
+    }
+    if(tray_icon_ && tray_icon_owned_) {
+      DestroyIcon(tray_icon_);
+      tray_icon_ = nullptr;
+      tray_icon_owned_ = false;
+    }
+  }
+
+  void OnTrayIconEvent(LPARAM lparam) {
+    UINT const evt = LOWORD(lparam);
+    if(evt == WM_LBUTTONUP || evt == NIN_SELECT) {
+      ToggleVisible();
+    }
+    else if(evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU) {
+      ShowTrayMenu();
+    }
+  }
+
+  void ShowTrayMenu() {
+    HMENU menu = CreatePopupMenu();
+    if(!menu) {
+      return;
+    }
+    bool const visible = IsWindowVisible(hwnd_) && !IsIconic(hwnd_);
+    AppendMenuW(
+        menu,
+        MF_STRING,
+        kIdmTrayToggle,
+        visible ? L"Hide Fission" : L"Show Fission");
+    SetMenuDefaultItem(menu, kIdmTrayToggle, FALSE);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kIdmOptions, L"Options...");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kIdmExit, L"Exit");
+
+    POINT pt = {};
+    GetCursorPos(&pt);
+    SetForegroundWindow(hwnd_);
+    UINT const cmd = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+        pt.x,
+        pt.y,
+        0,
+        hwnd_,
+        nullptr);
+    PostMessageW(hwnd_, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+
+    if(cmd == kIdmOptions) {
+      ShowAndActivate();
+      OnClickOptions();
+    }
+    else if(cmd != 0) {
+      OnMenuCommand(cmd);
+    }
+  }
+
   void Shutdown() {
     if(shut_down_) {
       return;
     }
     shut_down_ = true;
     alive_->store(false, std::memory_order_release);
+
+    if(hotkey_registered_ && hwnd_) {
+      UnregisterHotKey(hwnd_, kToggleHotkeyId);
+      hotkey_registered_ = false;
+    }
+    RemoveTrayIcon();
 
     if(hwnd_) {
       KillTimer(hwnd_, kTimerMemory);
@@ -935,6 +1191,13 @@ class MainWindow::Impl {
   std::unique_ptr<DatabaseOperator> db_operator_;
   std::unique_ptr<FissionSession> session_;
   bool shut_down_ = false;
+  bool quitting_ = false;
+  UINT wm_activate_ = 0;
+  UINT wm_taskbar_created_ = 0;
+  HICON tray_icon_ = nullptr;
+  bool tray_icon_owned_ = false;
+  bool tray_icon_added_ = false;
+  bool hotkey_registered_ = false;
 };
 
 // ----------------------------------------------------------------------------

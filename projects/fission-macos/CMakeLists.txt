@@ -25,6 +25,7 @@ set(HEADERS
   src/Application.hpp
   src/ArrangeColumnsDialog.hpp
   src/CallbackTarget.hpp
+  src/GlobalHotkey.hpp
   src/MainWindow.hpp
   src/OptionsDialog.hpp
   src/RecordListView.hpp
@@ -34,6 +35,7 @@ set(SOURCES
   src/Application.mm
   src/ArrangeColumnsDialog.mm
   src/CallbackTarget.mm
+  src/GlobalHotkey.mm
   src/MainWindow.mm
   src/OptionsDialog.mm
   src/RecordListView.mm
@@ -68,6 +70,7 @@ target_link_libraries(
          Boost::timer
          Boost::nowide
          fission_boost_assert_handler
+         "-framework Carbon"
          "-framework Cocoa"
          "-framework Quartz"
          "-framework UniformTypeIdentifiers")

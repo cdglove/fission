@@ -65,7 +65,7 @@ class Application::Impl {
  private:
   void OnActivate(GtkApplication* app) {
     if(main_window_) {
-      main_window_->Show();
+      main_window_->ShowAndActivate();
       return;
     }
     boost::nowide::nowide_filesystem();

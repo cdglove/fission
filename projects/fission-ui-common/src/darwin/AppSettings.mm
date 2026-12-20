@@ -32,6 +32,9 @@ NSString* const kHiddenColumnsKey = @"Columns.Hidden";
 NSString* const kColumnWidthsKey = @"Columns.Widths";
 NSString* const kSizeScaleKey = @"Columns.SizeScale";
 NSString* const kWindowFrameKey = @"Window.Frame";
+NSString* const kShowTrayIconKey = @"General.ShowTrayIcon";
+NSString* const kCloseToTrayKey = @"General.CloseToTray";
+NSString* const kToggleHotkeyKey = @"General.ToggleHotkey";
 
 NSString* const kKibibytesName = @"KiB";
 NSString* const kLargestUnitName = @"LargestUnit";
@@ -145,6 +148,16 @@ AppSettings AppSettings::Load() {
     settings.window_frame = frame.UTF8String;
   }
 
+  if ([defaults objectForKey:kShowTrayIconKey] != nil) {
+    settings.show_tray_icon = [defaults boolForKey:kShowTrayIconKey];
+  }
+  if ([defaults objectForKey:kCloseToTrayKey] != nil) {
+    settings.close_to_tray = [defaults boolForKey:kCloseToTrayKey];
+  }
+  if (NSString* hk = [defaults stringForKey:kToggleHotkeyKey]) {
+    settings.toggle_hotkey = Hotkey::Parse(hk.UTF8String);
+  }
+
   return settings;
 }
 
@@ -173,6 +186,11 @@ void AppSettings::Save() const {
   if (!window_frame.empty()) {
     [defaults setObject:@(window_frame.c_str()) forKey:kWindowFrameKey];
   }
+
+  [defaults setBool:show_tray_icon forKey:kShowTrayIconKey];
+  [defaults setBool:close_to_tray forKey:kCloseToTrayKey];
+  std::string const hk = toggle_hotkey.ToString();
+  [defaults setObject:@(hk.c_str()) forKey:kToggleHotkeyKey];
 
   [defaults synchronize];
 }

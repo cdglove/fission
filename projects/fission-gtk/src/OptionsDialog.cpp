@@ -57,6 +57,48 @@ char const* VolumeIconName(VolumeInformation const& volume) {
   return "drive-harddisk";
 }
 
+std::string CanonicalKeyFromGdkKeyval(guint keyval) {
+  guint const upper = gdk_keyval_to_upper(keyval);
+  if(upper >= GDK_KEY_A && upper <= GDK_KEY_Z) {
+    return std::string(1, static_cast<char>('A' + (upper - GDK_KEY_A)));
+  }
+  if(keyval >= GDK_KEY_0 && keyval <= GDK_KEY_9) {
+    return std::string(1, static_cast<char>('0' + (keyval - GDK_KEY_0)));
+  }
+  if(keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F12) {
+    return "F" + std::to_string(keyval - GDK_KEY_F1 + 1);
+  }
+  switch(keyval) {
+    case GDK_KEY_space: return "Space";
+    case GDK_KEY_Tab:
+    case GDK_KEY_ISO_Left_Tab: return "Tab";
+    case GDK_KEY_Return: return "Enter";
+    case GDK_KEY_BackSpace: return "Backspace";
+    case GDK_KEY_Delete: return "Delete";
+    case GDK_KEY_Insert: return "Insert";
+    case GDK_KEY_Home: return "Home";
+    case GDK_KEY_End: return "End";
+    case GDK_KEY_Page_Up: return "PageUp";
+    case GDK_KEY_Page_Down: return "PageDown";
+    case GDK_KEY_Up: return "Up";
+    case GDK_KEY_Down: return "Down";
+    case GDK_KEY_Left: return "Left";
+    case GDK_KEY_Right: return "Right";
+    case GDK_KEY_minus: return "-";
+    case GDK_KEY_equal: return "=";
+    case GDK_KEY_bracketleft: return "[";
+    case GDK_KEY_bracketright: return "]";
+    case GDK_KEY_backslash: return "\\";
+    case GDK_KEY_semicolon: return ";";
+    case GDK_KEY_apostrophe: return "'";
+    case GDK_KEY_comma: return ",";
+    case GDK_KEY_period: return ".";
+    case GDK_KEY_slash: return "/";
+    case GDK_KEY_grave: return "`";
+    default: return {};
+  }
+}
+
 } // namespace
 
 class OptionsDialog::Impl {
@@ -119,6 +161,30 @@ class OptionsDialog::Impl {
     return size_scale_;
   }
 
+  void SetShowTrayIcon(bool show) {
+    show_tray_icon_ = show;
+  }
+
+  bool GetShowTrayIcon() const {
+    return show_tray_icon_;
+  }
+
+  void SetCloseToTray(bool close_to_tray) {
+    close_to_tray_ = close_to_tray;
+  }
+
+  bool GetCloseToTray() const {
+    return close_to_tray_;
+  }
+
+  void SetToggleHotkey(fission::ui::Hotkey const& hotkey) {
+    toggle_hotkey_ = hotkey;
+  }
+
+  fission::ui::Hotkey GetToggleHotkey() const {
+    return toggle_hotkey_;
+  }
+
   bool ShowModal(GtkWindow* parent) {
     accepted_ = false;
     window_ = gtk_window_new();
@@ -144,6 +210,10 @@ class OptionsDialog::Impl {
       size_scale_ = (sel == static_cast<guint>(ByteSizeScale::LargestUnit))
                         ? ByteSizeScale::LargestUnit
                         : ByteSizeScale::Kibibytes;
+      show_tray_icon_ =
+          gtk_check_button_get_active(GTK_CHECK_BUTTON(show_tray_box_)) != FALSE;
+      close_to_tray_ =
+          gtk_check_button_get_active(GTK_CHECK_BUTTON(close_to_tray_box_)) != FALSE;
     }
 
     gtk_window_destroy(GTK_WINDOW(window_));
@@ -161,6 +231,10 @@ class OptionsDialog::Impl {
 
     GtkWidget* notebook = gtk_notebook_new();
     gtk_widget_set_vexpand(notebook, TRUE);
+    gtk_notebook_append_page(
+        GTK_NOTEBOOK(notebook),
+        CreateGeneralPage(),
+        gtk_label_new("General"));
     gtk_notebook_append_page(
         GTK_NOTEBOOK(notebook),
         CreateVolumesPage(),
@@ -214,6 +288,7 @@ class OptionsDialog::Impl {
         this);
 
     GtkEventController* key = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(key, GTK_PHASE_CAPTURE);
     g_signal_connect(
         key,
         "key-pressed",
@@ -221,16 +296,143 @@ class OptionsDialog::Impl {
             +[](GtkEventControllerKey* /*c*/,
                 guint keyval,
                 guint /*keycode*/,
-                GdkModifierType /*state*/,
+                GdkModifierType state,
                 gpointer d) -> gboolean {
-              if(keyval == GDK_KEY_Escape) {
-                static_cast<Impl*>(d)->Finish(false);
-                return TRUE;
-              }
-              return FALSE;
+              return static_cast<Impl*>(d)->OnDialogKeyPressed(keyval, state);
             }),
         this);
     gtk_widget_add_controller(window_, key);
+  }
+
+  gboolean OnDialogKeyPressed(guint keyval, GdkModifierType state) {
+    if(hotkey_recording_) {
+      if(keyval == GDK_KEY_Escape) {
+        SetHotkeyRecording(false);
+        return TRUE;
+      }
+      bool const ctrl = (state & GDK_CONTROL_MASK) != 0;
+      bool const alt = (state & GDK_ALT_MASK) != 0;
+      bool const shift = (state & GDK_SHIFT_MASK) != 0;
+      bool const super = (state & GDK_SUPER_MASK) != 0;
+      if(!ctrl && !alt && !shift && !super) {
+        if(keyval == GDK_KEY_BackSpace || keyval == GDK_KEY_Delete) {
+          toggle_hotkey_ = {};
+          SetHotkeyRecording(false);
+        }
+        return TRUE;
+      }
+      std::string key = CanonicalKeyFromGdkKeyval(keyval);
+      if(!key.empty()) {
+        toggle_hotkey_.ctrl = ctrl;
+        toggle_hotkey_.alt = alt;
+        toggle_hotkey_.shift = shift;
+        toggle_hotkey_.super = super;
+        toggle_hotkey_.key = std::move(key);
+        SetHotkeyRecording(false);
+      }
+      return TRUE;
+    }
+    if(keyval == GDK_KEY_Escape) {
+      Finish(false);
+      return TRUE;
+    }
+    return FALSE;
+  }
+
+  void SetHotkeyRecording(bool recording) {
+    hotkey_recording_ = recording;
+    if(hotkey_button_) {
+      gtk_toggle_button_set_active(
+          GTK_TOGGLE_BUTTON(hotkey_button_),
+          recording ? TRUE : FALSE);
+      if(recording) {
+        gtk_button_set_label(GTK_BUTTON(hotkey_button_), "Press shortcut\u2026");
+      }
+      else {
+        gtk_button_set_label(
+            GTK_BUTTON(hotkey_button_),
+            toggle_hotkey_.FormatForDisplay(false).c_str());
+      }
+    }
+  }
+
+  GtkWidget* CreateGeneralPage() {
+    GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_top(page, 14);
+    gtk_widget_set_margin_bottom(page, 14);
+    gtk_widget_set_margin_start(page, 14);
+    gtk_widget_set_margin_end(page, 14);
+
+    show_tray_box_ = gtk_check_button_new_with_label("Show system tray icon");
+    gtk_check_button_set_active(
+        GTK_CHECK_BUTTON(show_tray_box_),
+        show_tray_icon_ ? TRUE : FALSE);
+    g_signal_connect(
+        show_tray_box_,
+        "toggled",
+        G_CALLBACK(+[](GtkCheckButton* btn, gpointer data) {
+          auto* self = static_cast<Impl*>(data);
+          gtk_widget_set_sensitive(
+              self->close_to_tray_box_,
+              gtk_check_button_get_active(btn));
+        }),
+        this);
+    gtk_box_append(GTK_BOX(page), show_tray_box_);
+
+    close_to_tray_box_ = gtk_check_button_new_with_label(
+        "Keep running in background when window is closed");
+    gtk_widget_set_margin_start(close_to_tray_box_, 20);
+    gtk_check_button_set_active(
+        GTK_CHECK_BUTTON(close_to_tray_box_),
+        close_to_tray_ ? TRUE : FALSE);
+    gtk_widget_set_sensitive(close_to_tray_box_, show_tray_icon_ ? TRUE : FALSE);
+    gtk_box_append(GTK_BOX(page), close_to_tray_box_);
+
+    GtkWidget* hk_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_margin_top(hk_row, 12);
+
+    GtkWidget* hk_label = gtk_label_new("Toggle window hotkey:");
+    gtk_box_append(GTK_BOX(hk_row), hk_label);
+
+    hotkey_button_ = gtk_toggle_button_new_with_label(
+        toggle_hotkey_.FormatForDisplay(false).c_str());
+    gtk_widget_set_size_request(hotkey_button_, 170, -1);
+    g_signal_connect(
+        hotkey_button_,
+        "toggled",
+        G_CALLBACK(+[](GtkToggleButton* btn, gpointer data) {
+          auto* self = static_cast<Impl*>(data);
+          bool const active = gtk_toggle_button_get_active(btn) != FALSE;
+          if(active != self->hotkey_recording_) {
+            self->SetHotkeyRecording(active);
+          }
+        }),
+        this);
+    gtk_box_append(GTK_BOX(hk_row), hotkey_button_);
+
+    GtkWidget* clear_btn = gtk_button_new_with_label("Clear");
+    g_signal_connect(
+        clear_btn,
+        "clicked",
+        G_CALLBACK(+[](GtkButton* /*b*/, gpointer data) {
+          auto* self = static_cast<Impl*>(data);
+          self->toggle_hotkey_ = {};
+          self->SetHotkeyRecording(false);
+        }),
+        this);
+    gtk_box_append(GTK_BOX(hk_row), clear_btn);
+
+    gtk_box_append(GTK_BOX(page), hk_row);
+
+    GtkWidget* hint = gtk_label_new(
+        "Click the button and press a key combination with at least one "
+        "modifier (for example Ctrl+Alt+Space). Press Escape to cancel.");
+    gtk_label_set_wrap(GTK_LABEL(hint), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(hint), 0.0f);
+    gtk_widget_add_css_class(hint, "dim-label");
+    gtk_box_append(GTK_BOX(page), hint);
+
+    return page;
   }
 
   GtkWidget* CreateVolumesPage() {
@@ -610,6 +812,15 @@ class OptionsDialog::Impl {
   bool accepted_ = false;
   bool updating_index_ = false;
 
+  // General
+  GtkWidget* show_tray_box_ = nullptr;
+  GtkWidget* close_to_tray_box_ = nullptr;
+  GtkWidget* hotkey_button_ = nullptr;
+  bool show_tray_icon_ = true;
+  bool close_to_tray_ = true;
+  bool hotkey_recording_ = false;
+  fission::ui::Hotkey toggle_hotkey_;
+
   // Volumes
   std::span<VolumeInformation const> known_volumes_;
   std::vector<std::size_t> volume_order_;
@@ -679,6 +890,30 @@ void OptionsDialog::SetSizeScale(ByteSizeScale scale) {
 
 ByteSizeScale OptionsDialog::GetSizeScale() const {
   return impl_->GetSizeScale();
+}
+
+void OptionsDialog::SetShowTrayIcon(bool show) {
+  impl_->SetShowTrayIcon(show);
+}
+
+bool OptionsDialog::GetShowTrayIcon() const {
+  return impl_->GetShowTrayIcon();
+}
+
+void OptionsDialog::SetCloseToTray(bool close_to_tray) {
+  impl_->SetCloseToTray(close_to_tray);
+}
+
+bool OptionsDialog::GetCloseToTray() const {
+  return impl_->GetCloseToTray();
+}
+
+void OptionsDialog::SetToggleHotkey(fission::ui::Hotkey const& hotkey) {
+  impl_->SetToggleHotkey(hotkey);
+}
+
+fission::ui::Hotkey OptionsDialog::GetToggleHotkey() const {
+  return impl_->GetToggleHotkey();
 }
 
 bool OptionsDialog::ShowModal(void* parent_window) {

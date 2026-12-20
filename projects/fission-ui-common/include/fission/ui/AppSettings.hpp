@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "fission/ui/Formatting.hpp"
+#include "fission/ui/Hotkey.hpp"
 #include "fission/ui/IndexSettings.hpp"
 #include "fission/ui/RecordListColumns.hpp"
 
@@ -49,6 +50,11 @@ struct AppSettings {
   // string in window_frame; Windows and Linux store window_bounds.
   std::string window_frame;
   std::optional<WindowBounds> window_bounds;
+
+  // Tray / menu bar icon and global toggle hotkey.
+  bool show_tray_icon = true;
+  bool close_to_tray = true;
+  Hotkey toggle_hotkey;
 
   // Settings that were never saved, or can't be read, have their defaults.
   static AppSettings Load();
