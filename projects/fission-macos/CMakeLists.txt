@@ -69,6 +69,7 @@ target_link_libraries(
          Boost::nowide
          fission_boost_assert_handler
          "-framework Cocoa"
+         "-framework Quartz"
          "-framework UniformTypeIdentifiers")
 
 set(APP_ICON_ICNS

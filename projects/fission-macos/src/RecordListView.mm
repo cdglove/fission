@@ -14,6 +14,7 @@
 #include "RecordListView.hpp"
 
 #import <Cocoa/Cocoa.h>
+#import <Quartz/Quartz.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include <algorithm>
@@ -78,7 +79,16 @@ NSString* ColumnTitleNS(fsdb::RecordAttribute attribute) {
 } // namespace
 
 @interface FissionRecordTableDelegate
-    : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate> {
+    : NSObject <NSTableViewDataSource,
+                NSTableViewDelegate,
+                NSMenuDelegate,
+                QLPreviewPanelDataSource> {
+ @public
+  RecordListView::Impl* impl_;
+}
+@end
+
+@interface FissionRecordTableView : NSTableView {
  @public
   RecordListView::Impl* impl_;
 }
@@ -104,7 +114,8 @@ class RecordListView::Impl {
     scroll_view_.autohidesScrollers = YES;
     scroll_view_.translatesAutoresizingMaskIntoConstraints = NO;
 
-    table_view_ = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    table_view_ = [[FissionRecordTableView alloc] initWithFrame:NSZeroRect];
+    table_view_->impl_ = this;
     table_view_.style = NSTableViewStylePlain;
     table_view_.usesAlternatingRowBackgroundColors = YES;
     table_view_.allowsMultipleSelection = YES;
@@ -448,6 +459,61 @@ class RecordListView::Impl {
     if (!updating_selection_ && selection_changed_handler_) {
       selection_changed_handler_();
     }
+    if (preview_panel_ != nil) {
+      RefreshQuickLook(preview_panel_);
+    }
+  }
+
+  FissionRecordTableDelegate* Delegate() const {
+    return delegate_;
+  }
+
+  void ToggleQuickLook() {
+    if ([QLPreviewPanel sharedPreviewPanelExists] &&
+        [QLPreviewPanel sharedPreviewPanel].isVisible) {
+      [[QLPreviewPanel sharedPreviewPanel] orderOut:nil];
+      return;
+    }
+    if (SelectedOrClickedRows(/*use_clicked=*/false).empty()) {
+      return;
+    }
+    [[QLPreviewPanel sharedPreviewPanel] makeKeyAndOrderFront:nil];
+  }
+
+  void BeginQuickLook(QLPreviewPanel* panel) {
+    preview_panel_ = panel;
+    panel.dataSource = delegate_;
+    RefreshQuickLook(panel);
+  }
+
+  void EndQuickLook() {
+    if (preview_panel_ != nil) {
+      preview_panel_.dataSource = nil;
+      preview_panel_ = nil;
+    }
+    quick_look_urls_ = nil;
+  }
+
+  void RefreshQuickLook(QLPreviewPanel* panel) {
+    quick_look_urls_ = CollectURLs(SelectedOrClickedRows(/*use_clicked=*/false));
+    [panel reloadData];
+  }
+
+  NSInteger QuickLookItemCount() const {
+    return static_cast<NSInteger>(quick_look_urls_.count);
+  }
+
+  id<QLPreviewItem> QuickLookItemAt(NSInteger index) const {
+    if (index < 0 ||
+        static_cast<NSUInteger>(index) >= quick_look_urls_.count) {
+      return nil;
+    }
+    return quick_look_urls_[static_cast<NSUInteger>(index)];
+  }
+
+  void CopySelectedFiles() {
+    CopyURLsToPasteboard(
+        CollectURLs(SelectedOrClickedRows(/*use_clicked=*/false)));
   }
 
   void OnColumnResized() {
@@ -509,66 +575,214 @@ class RecordListView::Impl {
   void PopulateMenu(NSMenu* menu) {
     [menu removeAllItems];
     menu_actions_.Clear();
+    sharing_picker_ = nil;
 
-    auto add_item = [&](NSString* title, std::function<void()> cb) {
+    auto set_visible_image = [](NSMenuItem* item, NSImage* img) {
+      item.image = img;
+#if defined(__MAC_27_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_27_0
+      if (@available(macOS 27.0, *)) {
+        item.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+      }
+#endif
+    };
+
+    auto set_symbol = [](NSMenuItem* item, NSString* symbol_name) {
+      if (NSImage* img = [NSImage imageWithSystemSymbolName:symbol_name
+                                   accessibilityDescription:nil]) {
+        item.image = img;
+      }
+    };
+
+    auto add_item = [&](NSMenu* target_menu,
+                        NSString* title,
+                        std::function<void()> cb,
+                        NSString* symbol_name = nil) {
       NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
                                                     action:@selector(invoke:)
                                              keyEquivalent:@""];
       item.target = menu_actions_.Make(std::move(cb));
-      [menu addItem:item];
+      if (symbol_name != nil) {
+        set_symbol(item, symbol_name);
+      }
+      [target_menu addItem:item];
       return item;
     };
 
     if (menu == row_context_menu_) {
-      NSInteger const row = table_view_.clickedRow;
-      if (row < 0 || static_cast<std::size_t>(row) >= row_count_) {
+      std::vector<long> const rows =
+          SelectedOrClickedRows(/*use_clicked=*/true);
+      if (rows.empty()) {
         return;
       }
-      add_item(@"Open", [this] {
-        NSInteger const r = TargetRowForContextAction();
-        if (r < 0) {
-          return;
+
+      NSMutableArray<NSURL*>* urls = CollectURLs(rows);
+      if (urls.count == 0) {
+        return;
+      }
+
+      NSWorkspace* ws = [NSWorkspace sharedWorkspace];
+      NSArray<NSURL*>* urls_copy = [urls copy];
+
+      add_item(
+          menu,
+          @"Open",
+          [urls_copy] {
+            NSWorkspace* workspace = [NSWorkspace sharedWorkspace];
+            for (NSURL* url in urls_copy) {
+              [workspace openURL:url];
+            }
+          },
+          @"arrow.up.forward.app");
+
+      // Open With submenu populated from LaunchServices for the first item.
+      NSURL* first_url = urls_copy.firstObject;
+      NSArray<NSURL*>* app_urls = [ws URLsForApplicationsToOpenURL:first_url];
+      if (app_urls.count > 0) {
+        NSMenu* open_with_menu = [[NSMenu alloc] initWithTitle:@"Open With"];
+        NSURL* default_app = [ws URLForApplicationToOpenURL:first_url];
+        NSMutableArray<NSURL*>* ordered = [NSMutableArray array];
+        if (default_app != nil) {
+          [ordered addObject:default_app];
         }
-        auto const& data = cache_.GetRow(static_cast<long>(r));
-        [[NSWorkspace sharedWorkspace]
-            openURL:[NSURL fileURLWithPath:PathToNSString(data.full_path())]];
-      });
-      add_item(@"Reveal in Finder", [this] {
-        NSInteger const r = TargetRowForContextAction();
-        if (r < 0) {
-          return;
+        for (NSURL* app_url in app_urls) {
+          if (default_app != nil && [app_url isEqual:default_app]) {
+            continue;
+          }
+          [ordered addObject:app_url];
         }
-        auto const& data = cache_.GetRow(static_cast<long>(r));
-        NSURL* url = [NSURL fileURLWithPath:PathToNSString(data.full_path())];
-        [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[ url ]];
-      });
-      add_item(@"Open Path", [this] {
-        NSInteger const r = TargetRowForContextAction();
-        if (r < 0) {
-          return;
+        for (NSURL* app_url in ordered) {
+          NSString* app_name =
+              [[NSFileManager defaultManager] displayNameAtPath:app_url.path];
+          if (default_app != nil && [app_url isEqual:default_app]) {
+            app_name = [app_name stringByAppendingString:@" (default)"];
+          }
+          NSMenuItem* app_item = add_item(
+              open_with_menu, app_name, [urls_copy, app_url] {
+                NSWorkspaceOpenConfiguration* config =
+                    [NSWorkspaceOpenConfiguration configuration];
+                [[NSWorkspace sharedWorkspace]
+                                openURLs:urls_copy
+                    withApplicationAtURL:app_url
+                           configuration:config
+                       completionHandler:nil];
+              });
+          NSImage* app_icon = [ws iconForFile:app_url.path];
+          app_icon.size = NSMakeSize(16.0, 16.0);
+          set_visible_image(app_item, app_icon);
         }
-        auto const& data = cache_.GetRow(static_cast<long>(r));
-        [[NSWorkspace sharedWorkspace]
-            openURL:[NSURL fileURLWithPath:PathToNSString(data.parent_path)]];
-      });
+        NSMenuItem* open_with_item = [[NSMenuItem alloc]
+            initWithTitle:@"Open With"
+                   action:nil
+            keyEquivalent:@""];
+        set_symbol(open_with_item, @"square.grid.2x2");
+        open_with_item.submenu = open_with_menu;
+        [menu addItem:open_with_item];
+      }
+
+      add_item(
+          menu,
+          @"Quick Look",
+          [this, urls_copy] {
+            quick_look_urls_ = [urls_copy mutableCopy];
+            QLPreviewPanel* panel = [QLPreviewPanel sharedPreviewPanel];
+            preview_panel_ = panel;
+            panel.dataSource = delegate_;
+            [panel reloadData];
+            [panel makeKeyAndOrderFront:nil];
+          },
+          @"eye");
+
+      add_item(
+          menu,
+          @"Reveal in Finder",
+          [urls_copy] {
+            [[NSWorkspace sharedWorkspace]
+                activateFileViewerSelectingURLs:urls_copy];
+          },
+          @"folder");
+
+      add_item(
+          menu,
+          @"Open Path",
+          [urls_copy] {
+            NSMutableSet<NSString*>* seen = [NSMutableSet set];
+            NSWorkspace* workspace = [NSWorkspace sharedWorkspace];
+            for (NSURL* url in urls_copy) {
+              NSURL* parent = [url URLByDeletingLastPathComponent];
+              if (parent.path.length > 0 &&
+                  ![seen containsObject:parent.path]) {
+                [seen addObject:parent.path];
+                [workspace openURL:parent];
+              }
+            }
+          },
+          @"arrow.turn.up.right");
+
       [menu addItem:[NSMenuItem separatorItem]];
-      add_item(@"Copy Full Path", [this] {
-        NSInteger const r = TargetRowForContextAction();
-        if (r < 0) {
-          return;
-        }
-        auto const& data = cache_.GetRow(static_cast<long>(r));
-        NSPasteboard* pb = [NSPasteboard generalPasteboard];
-        [pb clearContents];
-        [pb setString:PathToNSString(data.full_path())
-              forType:NSPasteboardTypeString];
-      });
+
+      sharing_picker_ = [[NSSharingServicePicker alloc] initWithItems:urls_copy];
+      NSMenuItem* share_item = sharing_picker_.standardShareMenuItem;
+      if (share_item != nil) {
+        [menu addItem:share_item];
+      }
+
+      [menu addItem:[NSMenuItem separatorItem]];
+
+      add_item(
+          menu,
+          @"Copy",
+          [urls_copy] { CopyURLsToPasteboard(urls_copy); },
+          @"doc.on.doc");
+
+      add_item(
+          menu,
+          @"Copy Full Path",
+          [urls_copy] {
+            NSMutableArray<NSString*>* paths =
+                [NSMutableArray arrayWithCapacity:urls_copy.count];
+            for (NSURL* url in urls_copy) {
+              if (url.path.length > 0) {
+                [paths addObject:url.path];
+              }
+            }
+            CopyStringToPasteboard([paths componentsJoinedByString:@"\n"]);
+          },
+          @"link");
+
+      add_item(
+          menu,
+          @"Copy Name",
+          [urls_copy] {
+            NSMutableArray<NSString*>* names =
+                [NSMutableArray arrayWithCapacity:urls_copy.count];
+            for (NSURL* url in urls_copy) {
+              if (url.lastPathComponent.length > 0) {
+                [names addObject:url.lastPathComponent];
+              }
+            }
+            CopyStringToPasteboard([names componentsJoinedByString:@"\n"]);
+          },
+          @"character.cursor.ibeam");
+
+      [menu addItem:[NSMenuItem separatorItem]];
+
+      add_item(
+          menu,
+          @"Move to Trash",
+          [urls_copy] {
+            NSFileManager* fm = [NSFileManager defaultManager];
+            for (NSURL* url in urls_copy) {
+              NSError* err = nil;
+              [fm trashItemAtURL:url resultingItemURL:nil error:&err];
+            }
+          },
+          @"trash");
     } else if (menu == header_context_menu_) {
       auto const& columns = layout_.columns();
       std::size_t const visible_count = layout_.visible().size();
       for (auto const& col : columns) {
         fsdb::RecordAttribute const attr = col.attribute;
-        NSMenuItem* item = add_item(ColumnTitleNS(attr), [this, attr] {
+        NSMenuItem* item = add_item(menu, ColumnTitleNS(attr), [this, attr] {
           fission::ui::RecordListLayout updated = GetColumnLayout();
           updated.set_visible(attr, !updated.is_visible(attr));
           ChangeColumnLayout(updated);
@@ -580,14 +794,14 @@ class RecordListView::Impl {
         }
       }
       [menu addItem:[NSMenuItem separatorItem]];
-      add_item(@"Arrange Columns\u2026", [this] {
+      add_item(menu, @"Arrange Columns\u2026", [this] {
         fission::ui::RecordListLayout const current = GetColumnLayout();
         if (auto arranged = ShowArrangeColumnsDialog(
                 (__bridge void*)scroll_view_.window, current)) {
           ChangeColumnLayout(*arranged);
         }
       });
-      add_item(@"Reset Columns", [this] {
+      add_item(menu, @"Reset Columns", [this] {
         ChangeColumnLayout(fission::ui::RecordListLayout());
       });
     }
@@ -731,16 +945,65 @@ class RecordListView::Impl {
     return icon;
   }
 
-  NSInteger TargetRowForContextAction() const {
-    NSInteger const clicked = table_view_.clickedRow;
-    if (clicked >= 0 && static_cast<std::size_t>(clicked) < row_count_) {
-      return clicked;
+  static void CopyStringToPasteboard(NSString* str) {
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:str forType:NSPasteboardTypeString];
+  }
+
+  static void CopyURLsToPasteboard(NSArray<NSURL*>* urls) {
+    if (urls.count == 0) {
+      return;
     }
-    NSInteger const selected = table_view_.selectedRow;
-    if (selected >= 0 && static_cast<std::size_t>(selected) < row_count_) {
-      return selected;
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb writeObjects:urls];
+  }
+
+  std::vector<long> SelectedOrClickedRows(bool use_clicked) const {
+    std::vector<long> rows;
+    NSIndexSet* selected = table_view_.selectedRowIndexes;
+    if (use_clicked) {
+      NSInteger const clicked = table_view_.clickedRow;
+      if (clicked < 0 || static_cast<std::size_t>(clicked) >= row_count_) {
+        return rows;
+      }
+      if (![selected containsIndex:static_cast<NSUInteger>(clicked)]) {
+        rows.push_back(static_cast<long>(clicked));
+        return rows;
+      }
     }
-    return -1;
+    std::vector<long>* rows_ptr = &rows;
+    std::size_t const count = row_count_;
+    [selected enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL* stop) {
+      if (static_cast<long>(rows_ptr->size()) >= kMaxDragItems) {
+        *stop = YES;
+        return;
+      }
+      if (idx < count) {
+        rows_ptr->push_back(static_cast<long>(idx));
+      }
+    }];
+    return rows;
+  }
+
+  NSMutableArray<NSURL*>* CollectURLs(std::vector<long> const& rows) {
+    NSMutableArray<NSURL*>* urls =
+        [NSMutableArray arrayWithCapacity:rows.size()];
+    for (long const r : rows) {
+      if (r < 0 || static_cast<std::size_t>(r) >= row_count_) {
+        continue;
+      }
+      auto const data = cache_.GetRow(r);
+      NSString* path = PathToNSString(data.full_path());
+      if (path.length > 0) {
+        [urls addObject:[NSURL fileURLWithPath:path
+                                   isDirectory:data.record.is_directory()
+                                                   ? YES
+                                                   : NO]];
+      }
+    }
+    return urls;
   }
 
   void OnDoubleClickRow() {
@@ -761,9 +1024,12 @@ class RecordListView::Impl {
   id scroll_observer_ = nil;
 
   NSScrollView* scroll_view_ = nil;
-  NSTableView* table_view_ = nil;
+  FissionRecordTableView* table_view_ = nil;
   NSMenu* row_context_menu_ = nil;
   NSMenu* header_context_menu_ = nil;
+  NSSharingServicePicker* sharing_picker_ = nil;
+  QLPreviewPanel* preview_panel_ = nil;
+  NSMutableArray<NSURL*>* quick_look_urls_ = nil;
 
   NSImage* folder_icon_ = nil;
   NSImage* generic_file_icon_ = nil;
@@ -822,6 +1088,42 @@ class RecordListView::Impl {
 }
 - (void)menuNeedsUpdate:(NSMenu*)menu {
   impl_->PopulateMenu(menu);
+}
+- (NSInteger)numberOfPreviewItemsInPreviewPanel:(QLPreviewPanel*)panel {
+  (void)panel;
+  return impl_->QuickLookItemCount();
+}
+- (id<QLPreviewItem>)previewPanel:(QLPreviewPanel*)panel
+               previewItemAtIndex:(NSInteger)index {
+  (void)panel;
+  return impl_->QuickLookItemAt(index);
+}
+@end
+
+@implementation FissionRecordTableView
+- (void)keyDown:(NSEvent*)event {
+  NSEventModifierFlags const mods =
+      event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+  if (mods == 0 && [event.characters isEqualToString:@" "]) {
+    impl_->ToggleQuickLook();
+    return;
+  }
+  [super keyDown:event];
+}
+- (void)copy:(id)sender {
+  (void)sender;
+  impl_->CopySelectedFiles();
+}
+- (BOOL)acceptsPreviewPanelControl:(QLPreviewPanel*)panel {
+  (void)panel;
+  return YES;
+}
+- (void)beginPreviewPanelControl:(QLPreviewPanel*)panel {
+  impl_->BeginQuickLook(panel);
+}
+- (void)endPreviewPanelControl:(QLPreviewPanel*)panel {
+  (void)panel;
+  impl_->EndQuickLook();
 }
 @end
 

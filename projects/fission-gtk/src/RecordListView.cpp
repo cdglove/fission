@@ -26,6 +26,7 @@
 #include <ranges>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -177,6 +178,70 @@ void RevealInFileManager(GtkWidget* widget, boost::filesystem::path const& path)
   gtk_file_launcher_open_containing_folder(launcher, win, nullptr, nullptr, nullptr);
   g_object_unref(launcher);
   g_object_unref(file);
+}
+
+bool CallFileManager1(
+    char const* method,
+    std::vector<boost::filesystem::path> const& paths) {
+  if(paths.empty()) {
+    return false;
+  }
+  GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+  if(!bus) {
+    return false;
+  }
+  GVariantBuilder uris;
+  g_variant_builder_init(&uris, G_VARIANT_TYPE("as"));
+  for(auto const& path : paths) {
+    GFile* file = g_file_new_for_path(path.c_str());
+    char* uri = g_file_get_uri(file);
+    if(uri) {
+      g_variant_builder_add(&uris, "s", uri);
+      g_free(uri);
+    }
+    g_object_unref(file);
+  }
+  g_dbus_connection_call(
+      bus,
+      "org.freedesktop.FileManager1",
+      "/org/freedesktop/FileManager1",
+      "org.freedesktop.FileManager1",
+      method,
+      g_variant_new("(ass)", &uris, ""),
+      nullptr,
+      G_DBUS_CALL_FLAGS_NONE,
+      -1,
+      nullptr,
+      nullptr,
+      nullptr);
+  g_object_unref(bus);
+  return true;
+}
+
+void CopyFilesToClipboard(
+    GtkWidget* widget,
+    std::vector<boost::filesystem::path> const& paths) {
+  GSList* files = nullptr;
+  for(auto const& path : paths) {
+    if(!path.empty()) {
+      files = g_slist_prepend(files, g_file_new_for_path(path.c_str()));
+    }
+  }
+  if(!files) {
+    return;
+  }
+  files = g_slist_reverse(files);
+  GdkFileList* file_list = gdk_file_list_new_from_list(files);
+  g_slist_free_full(files, g_object_unref);
+
+  GdkContentProvider* provider = gdk_content_provider_new_typed(
+      GDK_TYPE_FILE_LIST,
+      file_list);
+  g_boxed_free(GDK_TYPE_FILE_LIST, file_list);
+
+  GdkClipboard* clipboard = gtk_widget_get_clipboard(widget);
+  gdk_clipboard_set_content(clipboard, provider);
+  g_object_unref(provider);
 }
 
 gint DummySortCompare(gconstpointer /*a*/, gconstpointer /*b*/, gpointer /*d*/) {
@@ -1162,67 +1227,227 @@ class RecordListView::Impl {
       }
       return;
     }
-    guint const first_row = gtk_bitset_get_minimum(bitset);
+
+    struct TargetItem {
+      boost::filesystem::path full_path;
+      boost::filesystem::path parent_path;
+      boost::filesystem::path name;
+    };
+    std::vector<TargetItem> targets;
+    targets.reserve(
+        std::min(static_cast<std::size_t>(gtk_bitset_get_size(bitset)),
+                 static_cast<std::size_t>(kMaxDragItems)));
+    GtkBitsetIter iter;
+    guint idx = 0;
+    if(gtk_bitset_iter_init_first(&iter, bitset, &idx)) {
+      do {
+        if(static_cast<long>(targets.size()) >= kMaxDragItems) {
+          break;
+        }
+        if(idx < row_count_) {
+          auto const row_data = cache_.GetRow(static_cast<long>(idx));
+          targets.push_back(TargetItem{
+              .full_path = row_data.full_path(),
+              .parent_path = row_data.parent_path,
+              .name = row_data.name,
+          });
+        }
+      } while(gtk_bitset_iter_next(&iter, &idx));
+    }
     gtk_bitset_unref(bitset);
-    if(first_row >= row_count_) {
+    if(targets.empty()) {
       return;
     }
 
-    auto const row_data = cache_.GetRow(static_cast<long>(first_row));
-    boost::filesystem::path const full_path = row_data.full_path();
-    boost::filesystem::path const parent_path = row_data.parent_path;
+    std::vector<boost::filesystem::path> full_paths;
+    full_paths.reserve(targets.size());
+    for(auto const& t : targets) {
+      if(!t.full_path.empty()) {
+        full_paths.push_back(t.full_path);
+      }
+    }
+    if(full_paths.empty()) {
+      return;
+    }
 
-    GtkWidget* popover = gtk_popover_new();
+    GMenu* root_menu = g_menu_new();
+    GSimpleActionGroup* group = g_simple_action_group_new();
+    int action_id = 0;
+
+    auto add_action = [&](GMenu* menu,
+                          char const* label,
+                          std::function<void()> cb,
+                          GIcon* icon = nullptr) {
+      std::string const name = "act" + std::to_string(action_id++);
+      GSimpleAction* action = g_simple_action_new(name.c_str(), nullptr);
+      auto* fn = new std::function<void()>(std::move(cb));
+      g_signal_connect_data(
+          action,
+          "activate",
+          G_CALLBACK(+[](GSimpleAction* /*a*/, GVariant* /*param*/, gpointer data) {
+            (*static_cast<std::function<void()>*>(data))();
+          }),
+          fn,
+          [](gpointer data, GClosure*) {
+            delete static_cast<std::function<void()>*>(data);
+          },
+          static_cast<GConnectFlags>(0));
+      g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(action));
+      g_object_unref(action);
+      std::string const detailed = "row." + name;
+      GMenuItem* item = g_menu_item_new(label, detailed.c_str());
+      if(icon) {
+        g_menu_item_set_icon(item, icon);
+      }
+      g_menu_append_item(menu, item);
+      g_object_unref(item);
+    };
+
+    // Section 1: Open, Open With, File Manager, Properties
+    GMenu* open_section = g_menu_new();
+    add_action(open_section, "Open", [this, full_paths] {
+      for(auto const& p : full_paths) {
+        OpenPathWithSystem(column_view_, p);
+      }
+    });
+
+    // Open With submenu from GIO content-type handlers for the first item.
+    GFile* first_file = g_file_new_for_path(full_paths[0].c_str());
+    GFileInfo* info = g_file_query_info(
+        first_file,
+        G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
+        G_FILE_QUERY_INFO_NONE,
+        nullptr,
+        nullptr);
+    if(info) {
+      char const* content_type = g_file_info_get_content_type(info);
+      if(content_type) {
+        GAppInfo* default_app = g_app_info_get_default_for_type(content_type, FALSE);
+        GList* apps = g_app_info_get_all_for_type(content_type);
+        if(default_app || apps) {
+          GMenu* open_with_menu = g_menu_new();
+          auto add_app = [&](GAppInfo* app, bool is_default) {
+            char const* app_name = g_app_info_get_display_name(app);
+            std::string label = app_name ? app_name : "Application";
+            if(is_default) {
+              label += " (default)";
+            }
+            std::shared_ptr<GAppInfo> app_ref(
+                static_cast<GAppInfo*>(g_object_ref(app)),
+                g_object_unref);
+            add_action(
+                open_with_menu,
+                label.c_str(),
+                [app_ref, full_paths] {
+                  GList* gfiles = nullptr;
+                  for(auto const& p : full_paths) {
+                    gfiles = g_list_prepend(gfiles, g_file_new_for_path(p.c_str()));
+                  }
+                  gfiles = g_list_reverse(gfiles);
+                  g_app_info_launch(app_ref.get(), gfiles, nullptr, nullptr);
+                  g_list_free_full(gfiles, g_object_unref);
+                },
+                g_app_info_get_icon(app));
+          };
+
+          if(default_app) {
+            add_app(default_app, true);
+          }
+          for(GList* l = apps; l != nullptr; l = l->next) {
+            auto* app = static_cast<GAppInfo*>(l->data);
+            if(default_app && g_app_info_equal(app, default_app)) {
+              continue;
+            }
+            add_app(app, false);
+          }
+          g_menu_append_submenu(open_section, "Open With", G_MENU_MODEL(open_with_menu));
+          g_object_unref(open_with_menu);
+        }
+        if(default_app) {
+          g_object_unref(default_app);
+        }
+        g_list_free_full(apps, g_object_unref);
+      }
+      g_object_unref(info);
+    }
+    g_object_unref(first_file);
+
+    add_action(open_section, "Show in File Manager", [this, full_paths] {
+      if(full_paths.size() == 1) {
+        RevealInFileManager(column_view_, full_paths[0]);
+      }
+      else if(!CallFileManager1("ShowItems", full_paths)) {
+        RevealInFileManager(column_view_, full_paths[0]);
+      }
+    });
+
+    add_action(open_section, "Open Path", [this, targets] {
+      std::unordered_set<std::string> seen;
+      for(auto const& t : targets) {
+        std::string const parent = t.parent_path.string();
+        if(!parent.empty() && seen.insert(parent).second) {
+          OpenPathWithSystem(column_view_, t.parent_path);
+        }
+      }
+    });
+
+    add_action(open_section, "Properties", [full_paths] {
+      CallFileManager1("ShowItemProperties", full_paths);
+    });
+    g_menu_append_section(root_menu, nullptr, G_MENU_MODEL(open_section));
+    g_object_unref(open_section);
+
+    // Section 2: Clipboard
+    GMenu* copy_section = g_menu_new();
+    add_action(copy_section, "Copy", [this, full_paths] {
+      CopyFilesToClipboard(column_view_, full_paths);
+    });
+    add_action(copy_section, "Copy Full Path", [this, full_paths] {
+      std::string joined;
+      for(auto const& p : full_paths) {
+        if(!joined.empty()) {
+          joined.push_back('\n');
+        }
+        joined += PathToUtf8(p);
+      }
+      GdkClipboard* cb = gtk_widget_get_clipboard(column_view_);
+      gdk_clipboard_set_text(cb, joined.c_str());
+    });
+    add_action(copy_section, "Copy Name", [this, targets] {
+      std::string joined;
+      for(auto const& t : targets) {
+        if(!joined.empty()) {
+          joined.push_back('\n');
+        }
+        joined += PathToUtf8(t.name);
+      }
+      GdkClipboard* cb = gtk_widget_get_clipboard(column_view_);
+      gdk_clipboard_set_text(cb, joined.c_str());
+    });
+    g_menu_append_section(root_menu, nullptr, G_MENU_MODEL(copy_section));
+    g_object_unref(copy_section);
+
+    // Section 3: Trash
+    GMenu* trash_section = g_menu_new();
+    add_action(trash_section, "Move to Trash", [full_paths] {
+      for(auto const& p : full_paths) {
+        GFile* file = g_file_new_for_path(p.c_str());
+        g_file_trash(file, nullptr, nullptr);
+        g_object_unref(file);
+      }
+    });
+    g_menu_append_section(root_menu, nullptr, G_MENU_MODEL(trash_section));
+    g_object_unref(trash_section);
+
+    GtkWidget* popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(root_menu));
+    gtk_widget_insert_action_group(popover, "row", G_ACTION_GROUP(group));
+    g_object_unref(root_menu);
+    g_object_unref(group);
+
     gtk_widget_set_parent(popover, column_view_);
     GdkRectangle rect = {static_cast<int>(x), static_cast<int>(y), 1, 1};
     gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
     gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
-
-    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    gtk_widget_set_margin_top(box, 4);
-    gtk_widget_set_margin_bottom(box, 4);
-    gtk_widget_set_margin_start(box, 4);
-    gtk_widget_set_margin_end(box, 4);
-
-    auto add_item = [&](char const* label, std::function<void()> cb) {
-      GtkWidget* btn = gtk_button_new_with_label(label);
-      gtk_button_set_has_frame(GTK_BUTTON(btn), FALSE);
-      struct CbData {
-        GtkWidget* popover;
-        std::function<void()> fn;
-      };
-      auto* d = new CbData{popover, std::move(cb)};
-      g_signal_connect_data(
-          btn,
-          "clicked",
-          G_CALLBACK(+[](GtkButton* /*b*/, gpointer data) {
-            auto* c = static_cast<CbData*>(data);
-            gtk_popover_popdown(GTK_POPOVER(c->popover));
-            c->fn();
-          }),
-          d,
-          [](gpointer data, GClosure*) { delete static_cast<CbData*>(data); },
-          static_cast<GConnectFlags>(0));
-      gtk_box_append(GTK_BOX(box), btn);
-    };
-
-    add_item("Open", [this, full_path] {
-      OpenPathWithSystem(column_view_, full_path);
-    });
-    add_item("Open Containing Folder", [this, full_path] {
-      RevealInFileManager(column_view_, full_path);
-    });
-    add_item("Open Path", [this, parent_path] {
-      OpenPathWithSystem(column_view_, parent_path);
-    });
-    gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-    add_item("Copy Full Path", [this, full_path] {
-      GdkClipboard* cb = gtk_widget_get_clipboard(column_view_);
-      std::string const utf8 = PathToUtf8(full_path);
-      gdk_clipboard_set_text(cb, utf8.c_str());
-    });
-
-    gtk_popover_set_child(GTK_POPOVER(popover), box);
     g_signal_connect(
         popover,
         "closed",
