@@ -31,7 +31,8 @@ find_package(
   iostreams
   serialization
   thread
-  unit_test_framework)
+  unit_test_framework
+  unordered)
 find_package(absl REQUIRED)
 find_package(daily REQUIRED)
 
@@ -114,7 +115,8 @@ target_sources(fission-daemon
     src/FsReaderServiceImpl.hpp
     $<$<BOOL:${APPLE}>:src/darwin/FsChangeReader.cpp>
     $<$<BOOL:${WIN32}>:src/win32/FsChangeReader.cpp>
-    $<$<AND:$<NOT:$<BOOL:${APPLE}>>,$<NOT:$<BOOL:${WIN32}>>>:src/generic/FsChangeReader.cpp>
+    $<$<BOOL:${LINUX}>:src/linux/FsChangeReader.cpp>
+    $<$<AND:$<NOT:$<BOOL:${APPLE}>>,$<NOT:$<BOOL:${WIN32}>>,$<NOT:$<BOOL:${LINUX}>>>:src/generic/FsChangeReader.cpp>
     $<$<BOOL:${WIN32}>:src/win32/SocketSecurity.cpp>
     $<$<BOOL:${WIN32}>:src/win32/SocketSecurity.hpp>
     $<$<BOOL:${WIN32}>:src/win32/WindowsService.cpp>
@@ -139,6 +141,7 @@ target_link_libraries(
           Boost::iostreams
           Boost::serialization
           Boost::thread
+          Boost::unordered
           fsdb::database
           fsdb::collector
           $<$<BOOL:${APPLE}>:${FW_CORE_SERVICES}>
@@ -163,7 +166,8 @@ add_executable(
   src/FsReaderServiceImpl.cpp
   $<$<BOOL:${APPLE}>:src/darwin/FsChangeReader.cpp>
   $<$<BOOL:${WIN32}>:src/win32/FsChangeReader.cpp>
-  $<$<AND:$<NOT:$<BOOL:${APPLE}>>,$<NOT:$<BOOL:${WIN32}>>>:src/generic/FsChangeReader.cpp>
+  $<$<BOOL:${LINUX}>:src/linux/FsChangeReader.cpp>
+  $<$<AND:$<NOT:$<BOOL:${APPLE}>>,$<NOT:$<BOOL:${WIN32}>>,$<NOT:$<BOOL:${LINUX}>>>:src/generic/FsChangeReader.cpp>
   $<$<BOOL:${WIN32}>:src/win32/SocketSecurity.cpp>)
 
 target_include_directories(test-fission-daemon PRIVATE src)
@@ -176,6 +180,7 @@ target_link_libraries(
           Boost::iostreams
           Boost::serialization
           Boost::thread
+          Boost::unordered
           Boost::unit_test_framework
           fsdb::database
           fsdb::collector

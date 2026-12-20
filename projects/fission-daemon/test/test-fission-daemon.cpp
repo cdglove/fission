@@ -69,13 +69,14 @@ struct QuietLogging {
 
 BOOST_TEST_GLOBAL_FIXTURE(QuietLogging);
 
-// macOS (FSEvents) and Windows NTFS (USN journal, when running with volume
-// access) have a change history reader. Elsewhere, or under Wine without a USN
-// journal, the daemon reports no changes and databases are updated by scanning.
+// macOS (FSEvents), Windows NTFS (USN journal, when running with volume
+// access), and Linux (fanotify, when running with CAP_SYS_ADMIN) have a change
+// history reader. Elsewhere, or without privileges, the daemon reports no
+// changes and databases are updated by scanning.
 bool has_change_history() {
 #ifdef __APPLE__
   return true;
-#elifdef _WIN32
+#elif defined(_WIN32) || defined(__linux__)
   static bool const available =
       !fission_daemon::FsChangeReader()
            .history_ids({boost::filesystem::temp_directory_path().string()})

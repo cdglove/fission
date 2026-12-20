@@ -26,11 +26,13 @@
 namespace fission_daemon {
 
 // Reads what has changed below a set of paths since a change id, from the
-// system's record of filesystem changes: FSEvents on macOS and the NTFS USN
-// change journal on Windows. Change ids are the system's where a single volume
-// history applies, so a client can keep one across restarts of the daemon and
-// the system, and ask for what changed since. On other systems there's no
-// record to read yet, and every request reports no changes.
+// system's record of filesystem changes: FSEvents on macOS, the NTFS USN
+// change journal on Windows, and fanotify on Linux. Change ids are the
+// system's where a single volume history applies, so a client can keep one
+// across restarts of the daemon and the system, and ask for what changed
+// since. On Linux, changes are buffered in memory while the daemon runs. On
+// other systems there's no record to read yet, and every request reports no
+// changes.
 class FsChangeReader {
  public:
   // About how much of a response the changes take before the rest are left
