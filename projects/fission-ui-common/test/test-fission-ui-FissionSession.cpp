@@ -1727,8 +1727,6 @@ BOOST_FIXTURE_TEST_CASE(scan_resumes_in_daemon_history, SessionFixture) {
 }
 
 BOOST_FIXTURE_TEST_CASE(history_ids_are_sent_and_saved, SessionFixture) {
-  session.SetMinSaveInterval(std::chrono::milliseconds(0));
-  session.SetMaxSaveInterval(std::chrono::milliseconds(0));
   auto header = file_header(100);
   header.history_ids = {"history"};
   start(make_test_database(kDirs, kFiles, true), header);
@@ -1751,7 +1749,7 @@ BOOST_FIXTURE_TEST_CASE(history_ids_are_sent_and_saved, SessionFixture) {
   complete(op.get_changes_since, update);
   complete(op.apply_changes, fission::ui::DatabaseChange::Changed);
 
-  provider.fire_timer();
+  session.RequestSave();
   BOOST_REQUIRE(op.save_database.size() == 1u);
   BOOST_TEST(
       op.save_database[0].header.history_ids ==
@@ -1775,18 +1773,21 @@ BOOST_FIXTURE_TEST_CASE(history_ids_are_filled_in_for_older_databases, SessionFi
 }
 
 BOOST_FIXTURE_TEST_CASE(changes_are_saved_with_applied_change_id, SessionFixture) {
-  session.SetMinSaveInterval(std::chrono::milliseconds(0));
-  session.SetMaxSaveInterval(std::chrono::milliseconds(0));
   start(make_test_database(kDirs, kFiles, true));
   fission_daemon::ChangesSinceResponse baseline;
   baseline.footer.last_change_id = 100;
   complete(op.get_changes_since, baseline);
 
   poll_and_apply_change(105, fission::ui::DatabaseChange::Changed);
+  // Polling does not automatically save.
+  provider.fire_timer();
   BOOST_TEST(op.save_database.empty());
 
-  // The next poll saves.
-  provider.fire_timer();
+  fission_daemon::ChangesSinceResponse nothing;
+  nothing.footer.last_change_id = 105;
+  complete(op.get_changes_since, nothing);
+
+  session.RequestSave();
   BOOST_REQUIRE(op.save_database.size() == 1u);
   BOOST_TEST(op.save_database[0].path == "test.db");
   BOOST_TEST(op.save_database[0].header.last_change_id == 105u);
@@ -1795,84 +1796,58 @@ BOOST_FIXTURE_TEST_CASE(changes_are_saved_with_applied_change_id, SessionFixture
   complete(op.save_database);
 
   // And only once.
-  fission_daemon::ChangesSinceResponse nothing;
-  nothing.footer.last_change_id = 110;
-  complete(op.get_changes_since, nothing);
-  provider.fire_timer();
+  session.RequestSave();
   BOOST_TEST(op.save_database.empty());
 }
 
 BOOST_FIXTURE_TEST_CASE(unchanged_database_is_not_saved, SessionFixture) {
-  session.SetMinSaveInterval(std::chrono::milliseconds(0));
-  session.SetMaxSaveInterval(std::chrono::milliseconds(0));
   start(make_test_database(kDirs, kFiles, true));
   fission_daemon::ChangesSinceResponse baseline;
   baseline.footer.last_change_id = 100;
   complete(op.get_changes_since, baseline);
 
   poll_and_apply_change(105, fission::ui::DatabaseChange::Unchanged);
-  provider.fire_timer();
+  session.RequestSave();
   BOOST_TEST(op.save_database.empty());
 }
 
-BOOST_FIXTURE_TEST_CASE(save_waits_for_max_interval, SessionFixture) {
-  session.SetMinSaveInterval(std::chrono::milliseconds(0));
-  session.SetMaxSaveInterval(std::chrono::hours(1));
+BOOST_FIXTURE_TEST_CASE(request_save_waits_for_apply, SessionFixture) {
   start(make_test_database(kDirs, kFiles, true));
   fission_daemon::ChangesSinceResponse baseline;
   baseline.footer.last_change_id = 100;
   complete(op.get_changes_since, baseline);
 
   poll_and_apply_change(105, fission::ui::DatabaseChange::Changed);
+
   provider.fire_timer();
-  BOOST_TEST(op.save_database.empty());
-}
+  fission_daemon::ChangesSinceResponse update;
+  update.footer.last_change_id = 110;
+  fission_daemon::ChangeRecord change;
+  change.path = "/another_file.txt";
+  update.changes.push_back(change);
+  complete(op.get_changes_since, update);
+  BOOST_REQUIRE(op.apply_changes.size() == 1u);
 
-BOOST_FIXTURE_TEST_CASE(save_waits_for_change_threshold, SessionFixture) {
-  session.SetMinSaveInterval(std::chrono::milliseconds(0));
-  session.SetMaxSaveInterval(std::chrono::hours(1));
-  session.SetSaveChangeThreshold(2);
-  start(make_test_database(kDirs, kFiles, true));
-  fission_daemon::ChangesSinceResponse baseline;
-  baseline.footer.last_change_id = 100;
-  complete(op.get_changes_since, baseline);
-
-  // Batches that change nothing don't count.
-  poll_and_apply_change(105, fission::ui::DatabaseChange::Unchanged);
-  poll_and_apply_change(110, fission::ui::DatabaseChange::Changed);
+  // Save waits for the in-progress apply to finish.
+  session.RequestSave();
   BOOST_TEST(op.save_database.empty());
 
-  poll_and_apply_change(115, fission::ui::DatabaseChange::Changed);
-  provider.fire_timer();
+  complete(op.apply_changes, fission::ui::DatabaseChange::Changed);
   BOOST_REQUIRE(op.save_database.size() == 1u);
-  BOOST_TEST(op.save_database[0].header.last_change_id == 115u);
-}
-
-BOOST_FIXTURE_TEST_CASE(change_threshold_waits_for_min_interval, SessionFixture) {
-  session.SetMinSaveInterval(std::chrono::hours(1));
-  session.SetMaxSaveInterval(std::chrono::hours(2));
-  session.SetSaveChangeThreshold(1);
-  start(make_test_database(kDirs, kFiles, true));
-  fission_daemon::ChangesSinceResponse baseline;
-  baseline.footer.last_change_id = 100;
-  complete(op.get_changes_since, baseline);
-
-  poll_and_apply_change(105, fission::ui::DatabaseChange::Changed);
-  provider.fire_timer();
-  BOOST_TEST(op.save_database.empty());
+  BOOST_TEST(op.save_database[0].header.last_change_id == 110u);
 }
 
 BOOST_FIXTURE_TEST_CASE(changes_wait_for_save, SessionFixture) {
-  session.SetMinSaveInterval(std::chrono::milliseconds(0));
-  session.SetMaxSaveInterval(std::chrono::milliseconds(0));
   start(make_test_database(kDirs, kFiles, true));
   fission_daemon::ChangesSinceResponse baseline;
   baseline.footer.last_change_id = 100;
   complete(op.get_changes_since, baseline);
   poll_and_apply_change(105, fission::ui::DatabaseChange::Changed);
 
-  provider.fire_timer();
+  session.RequestSave();
   BOOST_REQUIRE(op.save_database.size() == 1u);
+
+  provider.fire_timer();
   fission_daemon::ChangesSinceResponse update;
   update.footer.last_change_id = 110;
   fission_daemon::ChangeRecord change;
@@ -1887,22 +1862,21 @@ BOOST_FIXTURE_TEST_CASE(changes_wait_for_save, SessionFixture) {
 }
 
 BOOST_FIXTURE_TEST_CASE(failed_save_is_retried, SessionFixture) {
-  session.SetMinSaveInterval(std::chrono::milliseconds(0));
-  session.SetMaxSaveInterval(std::chrono::milliseconds(0));
   start(make_test_database(kDirs, kFiles, true));
   fission_daemon::ChangesSinceResponse baseline;
   baseline.footer.last_change_id = 100;
   complete(op.get_changes_since, baseline);
   poll_and_apply_change(105, fission::ui::DatabaseChange::Changed);
 
-  provider.fire_timer();
+  session.RequestSave();
   fail(op.save_database);
   BOOST_TEST(log.logged("Failed to save database"));
 
+  provider.fire_timer();
   fission_daemon::ChangesSinceResponse nothing;
   nothing.footer.last_change_id = 110;
   complete(op.get_changes_since, nothing);
-  provider.fire_timer();
+  session.RequestSave();
   BOOST_REQUIRE(op.save_database.size() == 1u);
   // Nothing was applied in between, so the database is up to date.
   BOOST_TEST(op.save_database[0].header.last_change_id == 110u);
@@ -2024,8 +1998,6 @@ BOOST_FIXTURE_TEST_CASE(changing_fast_sorts_updates_ordinals_in_place, SessionFi
 }
 
 BOOST_FIXTURE_TEST_CASE(changed_fast_sorts_are_saved, SessionFixture) {
-  session.SetMinSaveInterval(std::chrono::milliseconds(0));
-  session.SetMaxSaveInterval(std::chrono::milliseconds(0));
   start(make_test_database(kDirs, kFiles, true), file_header(100));
   fission_daemon::ChangesSinceResponse nothing;
   nothing.footer.last_change_id = 100;
@@ -2039,8 +2011,7 @@ BOOST_FIXTURE_TEST_CASE(changed_fast_sorts_are_saved, SessionFixture) {
   complete(op.update_index);
   BOOST_TEST(op.save_database.empty());
 
-  // The next poll saves them.
-  provider.fire_timer();
+  session.RequestSave();
   BOOST_TEST(op.save_database.size() == 1u);
 }
 

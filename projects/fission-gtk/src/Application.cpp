@@ -13,6 +13,8 @@
 // limitations under the License.
 #include "Application.hpp"
 
+#include <csignal>
+#include <glib-unix.h>
 #include <gtk/gtk.h>
 
 #include <memory>
@@ -56,8 +58,19 @@ class Application::Impl {
         }),
         this);
 
+    guint const sigterm_id = g_unix_signal_add(
+        SIGTERM,
+        [](gpointer data) -> gboolean {
+          g_application_quit(G_APPLICATION(data));
+          return G_SOURCE_REMOVE;
+        },
+        app);
+
     // Pass only argv[0] so GApplication doesn't reject --verbose.
     int const status = g_application_run(G_APPLICATION(app), 1, argv);
+    if(g_main_context_find_source_by_id(nullptr, sigterm_id) != nullptr) {
+      g_source_remove(sigterm_id);
+    }
     g_object_unref(app);
     return status;
   }

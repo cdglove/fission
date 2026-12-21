@@ -81,6 +81,10 @@ class FissionSession {
   // Rebuilds the database from scratch for the currently selected volumes.
   // Ignored if a discovery, load, or scan is already in progress.
   void Rescan();
+  // Starts saving unsaved changes to the database file in the background,
+  // waiting for any in-progress apply to finish first. Does nothing if there
+  // are no unsaved changes or a save is already running.
+  void RequestSave();
   // Blocks until any changes that haven't been saved are written to the
   // database file. For use when exiting, after Shutdown.
   void SaveChanges();
@@ -117,20 +121,6 @@ class FissionSession {
 
   void SetPollInterval(std::chrono::milliseconds interval);
   std::chrono::milliseconds GetPollInterval() const;
-
-  // Each save rewrites the whole database, so they're spaced out to limit
-  // how much is written to the drive. Changes made since the last save are
-  // read again from the filesystem's change history the next time the
-  // database is loaded, so these only bound how many. New changes are saved
-  // once there are at least the threshold of them, or once the maximum
-  // interval has passed, but never sooner than the minimum interval after
-  // the last save.
-  void SetMinSaveInterval(std::chrono::milliseconds interval);
-  std::chrono::milliseconds GetMinSaveInterval() const;
-  void SetMaxSaveInterval(std::chrono::milliseconds interval);
-  std::chrono::milliseconds GetMaxSaveInterval() const;
-  void SetSaveChangeThreshold(std::uint64_t changes);
-  std::uint64_t GetSaveChangeThreshold() const;
 
   fsdb::SynchronisedDatabase const& GetDatabase() const;
   fsdb::SynchronisedView const& GetView() const;
@@ -190,8 +180,8 @@ class FissionSession {
   void SchedulePoll();
   void PollFsChanges();
 
-  // Saves the database if it has changed and it's time to.
-  void MaybeSave();
+  // Saves the database if it has unsaved changes.
+  void BeginSave();
   fission_daemon::DatabaseFileHeader CurrentFileHeader() const;
   std::vector<std::string> SelectedMountPoints() const;
   // The cloud storage folders below the selected locations, selected or not,
@@ -267,17 +257,11 @@ class FissionSession {
   // The change histories the ids are in, see DatabaseFileHeader.
   std::vector<std::string> history_ids_;
   // A save reads the database alongside applied_change_id_, so it and
-  // applying changes wait for each other, see MaybeSave.
+  // applying changes wait for each other, see RunNext.
   bool applying_ = false;
   bool saving_ = false;
+  bool pending_save_ = false;
   bool has_unsaved_changes_ = false;
-  // The changes received in batches that changed the database since it was
-  // last saved.
-  std::uint64_t unsaved_change_count_ = 0;
-  std::chrono::milliseconds min_save_interval_{std::chrono::minutes(10)};
-  std::chrono::milliseconds max_save_interval_{std::chrono::hours(2)};
-  std::uint64_t save_change_threshold_ = 100'000;
-  std::chrono::steady_clock::time_point last_save_time_;
 
   std::optional<std::chrono::microseconds> last_search_duration_;
   std::chrono::steady_clock::time_point search_start_time_;

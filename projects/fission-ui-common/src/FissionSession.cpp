@@ -161,8 +161,17 @@ void FissionSession::Shutdown() {
   executor_.set_owner(nullptr);
 }
 
+void FissionSession::RequestSave() {
+  if(!has_unsaved_changes_ || saving_) {
+    return;
+  }
+  pending_save_ = true;
+  RunNext();
+}
+
 void FissionSession::SaveChanges() {
-  if(!has_unsaved_changes_ || !db_operator_) {
+  pending_save_ = false;
+  if(!has_unsaved_changes_) {
     return;
   }
   // If changes are being applied, the database may be saved with some that
@@ -171,7 +180,6 @@ void FissionSession::SaveChanges() {
   try {
     db_operator_->async_save_database(db_, database_file_, CurrentFileHeader()).get();
     has_unsaved_changes_ = false;
-    unsaved_change_count_ = 0;
   }
   catch(std::exception const& e) {
     LOG(ERROR) << "Failed to save database: " << e.what();
@@ -293,30 +301,6 @@ std::chrono::milliseconds FissionSession::GetPollInterval() const {
   return poll_interval_;
 }
 
-void FissionSession::SetMinSaveInterval(std::chrono::milliseconds interval) {
-  min_save_interval_ = interval;
-}
-
-std::chrono::milliseconds FissionSession::GetMinSaveInterval() const {
-  return min_save_interval_;
-}
-
-void FissionSession::SetMaxSaveInterval(std::chrono::milliseconds interval) {
-  max_save_interval_ = interval;
-}
-
-std::chrono::milliseconds FissionSession::GetMaxSaveInterval() const {
-  return max_save_interval_;
-}
-
-void FissionSession::SetSaveChangeThreshold(std::uint64_t changes) {
-  save_change_threshold_ = changes;
-}
-
-std::uint64_t FissionSession::GetSaveChangeThreshold() const {
-  return save_change_threshold_;
-}
-
 fsdb::SynchronisedDatabase const& FissionSession::GetDatabase() const {
   return db_;
 }
@@ -338,11 +322,16 @@ void FissionSession::RunNext() {
       // Waits for running operations because they refer to the database
       // being replaced.
       pending_rescan_ = false;
+      pending_save_ = false;
       pending_changes_.clear();
       CreateDatabase();
     }
     else if(!pending_changes_.empty() && !saving_) {
       BeginApply();
+    }
+    else if(pending_save_ && !saving_) {
+      pending_save_ = false;
+      BeginSave();
     }
     else if(database_ready_ && !saving_ && !HasWantedIndex()) {
       BeginIndexChange();
@@ -596,15 +585,13 @@ void FissionSession::BeginApply() {
   auto changes = std::exchange(pending_changes_, {});
   // Every change received so far is in this batch.
   auto applied_change_id = last_change_id_;
-  std::uint64_t const change_count = changes.size();
   busy_ = true;
   applying_ = true;
 
   db_operator_->async_apply_changes(db_, std::move(changes))
       .then(
           executor_,
-          [this, applied_change_id, change_count](
-              Future<fission::ui::DatabaseChange> r) {
+          [this, applied_change_id](Future<fission::ui::DatabaseChange> r) {
             // Part of the batch may have been applied.
             auto result = fission::ui::DatabaseChange::Changed;
             try {
@@ -618,7 +605,6 @@ void FissionSession::BeginApply() {
             applied_change_id_ = applied_change_id;
             if(result == fission::ui::DatabaseChange::Changed) {
               has_unsaved_changes_ = true;
-              unsaved_change_count_ += change_count;
             }
 
             // The database kept the view up to date. Most batches don't touch
@@ -692,8 +678,7 @@ void FissionSession::LoadDatabase() {
           more_changes_ = false;
           history_ids_ = header.history_ids;
           has_unsaved_changes_ = false;
-          unsaved_change_count_ = 0;
-          last_save_time_ = std::chrono::steady_clock::now();
+          pending_save_ = false;
           DatabaseReplaced();
           StartMonitoring();
           SetDbOperation("");
@@ -714,7 +699,7 @@ void FissionSession::CreateDatabase() {
   applied_change_id_ = 0;
   history_ids_.clear();
   has_unsaved_changes_ = false;
-  unsaved_change_count_ = 0;
+  pending_save_ = false;
 
   if(selected_volumes_.empty()) {
     {
@@ -769,8 +754,7 @@ void FissionSession::ScanSelectedVolumes() {
           more_changes_ = false;
           history_ids_ = header.history_ids;
           has_unsaved_changes_ = false;
-          unsaved_change_count_ = 0;
-          last_save_time_ = std::chrono::steady_clock::now();
+          pending_save_ = false;
           DatabaseReplaced();
           StartMonitoring();
           SetDbOperation("");
@@ -799,7 +783,7 @@ void FissionSession::ShowScanProgress(fission_daemon::ProgressReport const& repo
 }
 
 void FissionSession::StartMonitoring() {
-  if(selected_volumes_.empty() || !db_operator_ || !provider_) {
+  if(selected_volumes_.empty() || !provider_) {
     return;
   }
   is_monitoring_ = true;
@@ -834,7 +818,7 @@ void FissionSession::StartMonitoring() {
 }
 
 void FissionSession::SchedulePoll() {
-  if(!is_monitoring_ || !provider_ || !db_operator_) {
+  if(!is_monitoring_ || !provider_) {
     return;
   }
   // Not zero, which some timers reject.
@@ -847,10 +831,9 @@ void FissionSession::SchedulePoll() {
 }
 
 void FissionSession::PollFsChanges() {
-  if(!is_monitoring_ || !provider_ || !db_operator_ || selected_volumes_.empty()) {
+  if(!is_monitoring_ || !provider_ || selected_volumes_.empty()) {
     return;
   }
-  MaybeSave();
 
   fission_daemon::RequestChangesSince request;
   request.mount_points = SelectedMountPoints();
@@ -917,35 +900,25 @@ void FissionSession::PollFsChanges() {
       });
 }
 
-void FissionSession::MaybeSave() {
+void FissionSession::BeginSave() {
   // Applying changes would make the database disagree with
   // applied_change_id_, so saving waits for an apply to finish and applies
   // wait for the save, see RunNext.
-  if(!has_unsaved_changes_ || saving_ || applying_ || !db_operator_) {
-    return;
-  }
-  auto const since_save = std::chrono::steady_clock::now() - last_save_time_;
-  if(since_save < min_save_interval_ ||
-     (unsaved_change_count_ < save_change_threshold_ &&
-      since_save < max_save_interval_)) {
+  if(!has_unsaved_changes_ || saving_ || applying_) {
     return;
   }
 
   saving_ = true;
   has_unsaved_changes_ = false;
-  auto const change_count = std::exchange(unsaved_change_count_, 0);
   db_operator_->async_save_database(db_, database_file_, CurrentFileHeader())
-      .then(executor_, [this, change_count](Future<void> r) {
+      .then(executor_, [this](Future<void> r) {
         try {
           r.get();
         }
         catch(std::exception const& e) {
           LOG(ERROR) << "Failed to save database: " << e.what();
           has_unsaved_changes_ = true;
-          unsaved_change_count_ += change_count;
         }
-        // Also after a failure, so it isn't retried on every poll.
-        last_save_time_ = std::chrono::steady_clock::now();
         saving_ = false;
         RunNext();
       });

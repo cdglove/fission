@@ -107,7 +107,9 @@ class MainWindow::Impl {
  public:
   explicit Impl(MainWindow* owner)
       : owner_(owner)
-      , settings_(fission::ui::AppSettings::Load()) {
+      , db_operator_(DatabaseOperator::create())
+      , settings_(fission::ui::AppSettings::Load())
+      , session_(owner_, db_operator_.get(), fission::ui::DefaultDatabasePath()) {
     filter_options_.files = true;
     filter_options_.directories = true;
     filter_options_.paths = true;
@@ -150,23 +152,15 @@ class MainWindow::Impl {
       }
     }
 
-    db_operator_ = DatabaseOperator::create();
-    session_ = std::make_unique<FissionSession>(
-        owner_,
-        db_operator_.get(),
-        fission::ui::DefaultDatabasePath());
-
     record_list_->SetDatabaseOperator(db_operator_.get());
     record_list_->SetColumnLayout(settings_.columns);
     record_list_->SetSizeScale(settings_.size_scale);
     record_list_->ShowSortIndicatorFor(
-        session_->GetSortColumn(),
-        session_->IsSortAscending());
+        session_.GetSortColumn(),
+        session_.IsSortAscending());
 
     record_list_->SetColumnClickHandler([this](fsdb::RecordAttribute attr) {
-      if(session_) {
-        session_->SortBy(attr);
-      }
+      session_.SortBy(attr);
     });
     record_list_->SetColumnLayoutChangedHandler([this] {
       settings_.columns = record_list_->GetColumnLayout();
@@ -194,11 +188,11 @@ class MainWindow::Impl {
       }
     });
 
-    session_->SetFilterOptions(filter_options_);
+    session_.SetFilterOptions(filter_options_);
     if(settings_.mount_points) {
-      session_->SetPreferredMountPoints(*settings_.mount_points);
+      session_.SetPreferredMountPoints(*settings_.mount_points);
     }
-    session_->SetIndexSettings(settings_.index);
+    session_.SetIndexSettings(settings_.index);
 
     UpdateStatusOperation("Idle");
     UpdateStatusSearchOptions();
@@ -215,8 +209,8 @@ class MainWindow::Impl {
 
     // Defer session startup until the message loop begins.
     Post([this] {
-      if(!shut_down_ && session_) {
-        session_->Start();
+      if(!shut_down_) {
+        session_.Start();
       }
     });
   }
@@ -274,16 +268,16 @@ class MainWindow::Impl {
   }
 
   void HandleViewUpdated() {
-    if(!session_) {
+    if(shut_down_) {
       return;
     }
     bool const sort_changed = record_list_->ShowSortIndicatorFor(
-        session_->GetSortColumn(),
-        session_->IsSortAscending());
+        session_.GetSortColumn(),
+        session_.IsSortAscending());
     record_list_->HandleDataViewUpdated(
-        session_->GetDatabase(),
-        session_->GetView(),
-        session_->IsSortAscending(),
+        session_.GetDatabase(),
+        session_.GetView(),
+        session_.IsSortAscending(),
         sort_changed ? RecordListView::ScrollTo::Start
                      : RecordListView::ScrollTo::SameRecord);
     UpdateStatusObjects();
@@ -499,11 +493,17 @@ class MainWindow::Impl {
       }
       case WM_CLOSE:
         if(!quitting_ && settings_.show_tray_icon && settings_.close_to_tray) {
+          session_.RequestSave();
           ShowWindow(hwnd_, SW_HIDE);
           return 0;
         }
         Shutdown();
         DestroyWindow(hwnd_);
+        return 0;
+      case WM_ENDSESSION:
+        if(wparam != FALSE) {
+          Shutdown();
+        }
         return 0;
       case WM_DESTROY:
         PostQuitMessage(0);
@@ -764,14 +764,12 @@ class MainWindow::Impl {
         GetMenu(hwnd_),
         menu_id,
         MF_BYCOMMAND | (filter_options_.*field ? MF_CHECKED : MF_UNCHECKED));
-    if(session_) {
-      session_->SetFilterOptions(filter_options_);
-    }
+    session_.SetFilterOptions(filter_options_);
     UpdateStatusSearchOptions();
   }
 
   void OnSearchTextChanged() {
-    if(!session_) {
+    if(shut_down_) {
       return;
     }
     int const len = GetWindowTextLengthW(search_hwnd_);
@@ -779,21 +777,21 @@ class MainWindow::Impl {
     if(len > 0) {
       GetWindowTextW(search_hwnd_, text.data(), len + 1);
     }
-    session_->SetSearchTerm(WideToUtf8(text));
+    session_.SetSearchTerm(WideToUtf8(text));
   }
 
   void OnClickOptions() {
-    if(!session_) {
+    if(shut_down_) {
       return;
     }
     OptionsDialog options;
     options.SetVolumeInfo(
-        session_->GetSystemVolumes(),
-        session_->GetSelectedVolumes());
+        session_.GetSystemVolumes(),
+        session_.GetSelectedVolumes());
     {
-      auto const db = session_->GetDatabase().reader();
+      auto const db = session_.GetDatabase().reader();
       options.SetIndexSettings(
-          session_->GetIndexSettings(),
+          session_.GetIndexSettings(),
           db->file_count(),
           db->directory_count());
     }
@@ -803,10 +801,10 @@ class MainWindow::Impl {
     options.SetToggleHotkey(settings_.toggle_hotkey);
 
     if(options.ShowModal(hwnd_)) {
-      session_->SetSelectedVolumes(options.GetCheckedVolumes());
-      session_->SetIndexSettings(options.GetIndexSettings());
+      session_.SetSelectedVolumes(options.GetCheckedVolumes());
+      session_.SetIndexSettings(options.GetIndexSettings());
       if(options.RescanRequested()) {
-        session_->Rescan();
+        session_.Rescan();
       }
 
       if(options.ResetColumnsRequested()) {
@@ -821,29 +819,25 @@ class MainWindow::Impl {
       settings_.toggle_hotkey = options.GetToggleHotkey();
       ApplyTrayAndHotkeySettings();
 
-      settings_.mount_points = session_->GetSelectedMountPoints();
-      settings_.index = session_->GetIndexSettings();
+      settings_.mount_points = session_.GetSelectedMountPoints();
+      settings_.index = session_.GetIndexSettings();
       settings_.Save();
     }
   }
 
   void UpdateStatusSearchOptions() {
-    auto const options = session_ ? session_->GetFilterOptions() : filter_options_;
     SetStatusText(
         kFieldOptions,
-        Utf8ToWide(fission::ui::FormatSearchOptions(options)));
+        Utf8ToWide(fission::ui::FormatSearchOptions(session_.GetFilterOptions())));
   }
 
   void UpdateStatusObjects() {
-    if(!session_) {
-      return;
-    }
     std::size_t filtered_count = 0;
     std::size_t total_count = 0;
     {
-      auto const db = session_->GetDatabase().reader();
+      auto const db = session_.GetDatabase().reader();
       total_count = db->file_count() + db->directory_count();
-      filtered_count = session_->GetView().get(db).size();
+      filtered_count = session_.GetView().get(db).size();
     }
     SetStatusText(
         kFieldObjects,
@@ -861,8 +855,7 @@ class MainWindow::Impl {
     SetStatusText(
         kFieldSearchTime,
         Utf8ToWide(
-            fission::ui::FormatSearchDuration(
-                session_ ? session_->GetLastSearchDuration() : std::nullopt)));
+            fission::ui::FormatSearchDuration(session_.GetLastSearchDuration())));
   }
 
   void UpdateStatusMemory() {
@@ -989,12 +982,8 @@ class MainWindow::Impl {
     if(record_list_) {
       record_list_->Shutdown();
     }
-    if(session_) {
-      session_->Shutdown();
-      session_->SaveChanges();
-      session_.reset();
-    }
-    db_operator_.reset();
+    session_.Shutdown();
+    session_.SaveChanges();
   }
 
   MainWindow* owner_ = nullptr;
@@ -1013,6 +1002,7 @@ class MainWindow::Impl {
   bool log_visible_ = true;
   std::wstring memory_tooltip_;
 
+  std::unique_ptr<DatabaseOperator> db_operator_;
   std::unique_ptr<RecordListView> record_list_;
   std::function<void()> poll_timer_callback_;
 
@@ -1021,8 +1011,7 @@ class MainWindow::Impl {
   fission::ui::TrayIcon tray_icon_;
   fission::ui::GlobalHotkey global_hotkey_;
   std::unique_ptr<fission::ui::LogWindowSink> log_sink_;
-  std::unique_ptr<DatabaseOperator> db_operator_;
-  std::unique_ptr<FissionSession> session_;
+  FissionSession session_;
   bool shut_down_ = false;
   bool quitting_ = false;
   UINT wm_activate_ = 0;
