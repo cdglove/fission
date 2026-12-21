@@ -56,6 +56,23 @@ bool worth_compacting(detail::NamePool const& names) {
   return names.dead_bytes() >= kCompactMinDeadChars &&
          names.dead_bytes() * kCompactFraction >= names.byte_count();
 }
+
+#if !defined(NDEBUG) || defined(BOOST_ENABLE_ASSERT_HANDLER)
+bool has_child(
+    Database const& db,
+    PathOrdinal const& path_ordinal,
+    Directory parent,
+    StringView name) {
+  std::vector<StringView> components;
+  for(Directory dir = parent; dir != Directory() && dir != db.root();
+      dir = dir.parent(db)) {
+    components.push_back(dir.name(db));
+  }
+  std::ranges::reverse(components);
+  components.push_back(name);
+  return path_ordinal.find_path(components) != path_ordinal.end();
+}
+#endif
 } // namespace
 
 File Remap::operator()(File file) const {
@@ -195,6 +212,9 @@ void Database::change_record(Record rec, detail::RecordChange change, Fn&& fn) {
 
 File Database::add_file(Directory parent, RecordProperties const& props) {
   BOOST_ASSERT(contains(parent));
+  BOOST_ASSERT_MSG(
+      !has_child(*this, ordinals_->path(), parent, props.name()),
+      "A record with this path already exists");
   File const file = Access::file(files_.insert(parent, props));
   if(file) {
     notify_added(file);
@@ -204,6 +224,9 @@ File Database::add_file(Directory parent, RecordProperties const& props) {
 
 Directory Database::add_directory(Directory parent, RecordProperties const& props) {
   BOOST_ASSERT(contains(parent));
+  BOOST_ASSERT_MSG(
+      !has_child(*this, ordinals_->path(), parent, props.name()),
+      "A record with this path already exists");
   Directory const directory = Access::directory(directories_.insert(parent, props));
   if(directory) {
     notify_added(directory);
@@ -241,6 +264,10 @@ void Database::remove_tree(Directory directory) {
 }
 
 bool Database::rename(File file, StringView new_name) {
+  BOOST_ASSERT_MSG(
+      new_name == file.name(*this) ||
+          !has_child(*this, ordinals_->path(), file.parent(*this), new_name),
+      "A record with this path already exists");
   bool renamed = false;
   change_record(file, detail::RecordChange::Name, [&] {
     renamed = files_.rename(Access::slot(file), new_name);
@@ -249,6 +276,10 @@ bool Database::rename(File file, StringView new_name) {
 }
 
 bool Database::rename(Directory directory, StringView new_name) {
+  BOOST_ASSERT_MSG(
+      new_name == directory.name(*this) ||
+          !has_child(*this, ordinals_->path(), directory.parent(*this), new_name),
+      "A record with this path already exists");
   bool renamed = false;
   change_record(directory, detail::RecordChange::Name, [&] {
     renamed = directories_.rename(Access::slot(directory), new_name);
@@ -258,6 +289,10 @@ bool Database::rename(Directory directory, StringView new_name) {
 
 void Database::move(File file, Directory new_parent) {
   BOOST_ASSERT(contains(new_parent));
+  BOOST_ASSERT_MSG(
+      new_parent == file.parent(*this) ||
+          !has_child(*this, ordinals_->path(), new_parent, file.name(*this)),
+      "A record with this path already exists");
   change_record(file, detail::RecordChange::Parent, [&] {
     files_.set_parent(Access::slot(file), new_parent);
   });
@@ -268,6 +303,10 @@ void Database::move(Directory directory, Directory new_parent) {
   BOOST_ASSERT_MSG(
       new_parent != directory && !is_ancestor_of(*this, directory, new_parent),
       "A directory can't be moved below itself");
+  BOOST_ASSERT_MSG(
+      new_parent == directory.parent(*this) ||
+          !has_child(*this, ordinals_->path(), new_parent, directory.name(*this)),
+      "A record with this path already exists");
   change_record(directory, detail::RecordChange::Parent, [&] {
     directories_.set_parent(Access::slot(directory), new_parent);
   });

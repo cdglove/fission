@@ -466,4 +466,193 @@ BOOST_AUTO_TEST_CASE(values_the_daemon_could_not_read) {
   BOOST_CHECK_EQUAL(dir.modified(db), 2000);
 }
 
+BOOST_AUTO_TEST_CASE(rename_over_existing_file_does_not_duplicate) {
+  using Type = fission_daemon::ChangeRecord::RecordChangeType;
+  using fission::ui::apply_change;
+  using fission::ui::DatabaseChange;
+  fsdb::Database db(
+      fsdb::DatabaseCreationInfo()
+          .track_name_ordinal(true)
+          .include_file_size(true)
+          .include_file_modified(true));
+
+  // Initial file at /app/fission.db.
+  fission_daemon::ChangeRecord create;
+  create.change_type = Type::Create;
+  create.path = "/app/fission.db";
+  create.size = 100;
+  create.modified_date = 1000;
+  BOOST_TEST(apply_change(db, create) == DatabaseChange::Changed);
+  BOOST_CHECK_EQUAL(db.file_count(), 1u);
+
+  // Atomic save where the temp file was never added to the database:
+  // rename /app/fission.db.tmp -> /app/fission.db must update, not duplicate.
+  fission_daemon::ChangeRecord atomic_save;
+  atomic_save.change_type = Type::Rename;
+  atomic_save.old_path = "/app/fission.db.tmp";
+  atomic_save.path = "/app/fission.db";
+  atomic_save.size = 200;
+  atomic_save.modified_date = 2000;
+  BOOST_TEST(apply_change(db, atomic_save) == DatabaseChange::Changed);
+  BOOST_CHECK_EQUAL(db.file_count(), 1u);
+  fsdb::File const updated = db.find_file("/app/fission.db");
+  BOOST_REQUIRE(updated != fsdb::File());
+  BOOST_CHECK_EQUAL(updated.size(db), 200u);
+  BOOST_CHECK_EQUAL(updated.modified(db), 2000);
+
+  // Atomic save where the temp file WAS already in the database:
+  // rename /app/fission.db.tmp -> /app/fission.db must remove the old target.
+  fission_daemon::ChangeRecord create_tmp;
+  create_tmp.change_type = Type::Create;
+  create_tmp.path = "/app/fission.db.tmp";
+  create_tmp.size = 250;
+  create_tmp.modified_date = 2500;
+  BOOST_TEST(apply_change(db, create_tmp) == DatabaseChange::Changed);
+  BOOST_CHECK_EQUAL(db.file_count(), 2u);
+
+  fission_daemon::ChangeRecord replace;
+  replace.change_type = Type::Rename;
+  replace.old_path = "/app/fission.db.tmp";
+  replace.path = "/app/fission.db";
+  replace.size = 300;
+  replace.modified_date = 3000;
+  BOOST_TEST(apply_change(db, replace) == DatabaseChange::Changed);
+  BOOST_CHECK_EQUAL(db.file_count(), 1u);
+  BOOST_CHECK(db.find_file("/app/fission.db.tmp") == fsdb::File());
+  fsdb::File const replaced = db.find_file("/app/fission.db");
+  BOOST_REQUIRE(replaced != fsdb::File());
+  BOOST_CHECK_EQUAL(replaced.size(db), 300u);
+  BOOST_CHECK_EQUAL(replaced.modified(db), 3000);
+}
+
+BOOST_AUTO_TEST_CASE(rename_over_existing_directory_does_not_duplicate) {
+  using Type = fission_daemon::ChangeRecord::RecordChangeType;
+  using fission::ui::apply_change;
+  using fission::ui::DatabaseChange;
+  fsdb::Database db(fsdb::DatabaseCreationInfo().track_name_ordinal(true));
+
+  fission_daemon::ChangeRecord create_a;
+  create_a.change_type = Type::Create;
+  create_a.is_directory = true;
+  create_a.path = "/root/a";
+  apply_change(db, create_a);
+
+  fission_daemon::ChangeRecord create_b;
+  create_b.change_type = Type::Create;
+  create_b.is_directory = true;
+  create_b.path = "/root/b";
+  apply_change(db, create_b);
+
+  auto const dirs_before = db.directory_count();
+
+  fission_daemon::ChangeRecord replace_dir;
+  replace_dir.change_type = Type::Rename;
+  replace_dir.is_directory = true;
+  replace_dir.old_path = "/root/a";
+  replace_dir.path = "/root/b";
+  BOOST_TEST(apply_change(db, replace_dir) == DatabaseChange::Changed);
+  BOOST_CHECK_EQUAL(db.directory_count(), dirs_before - 1);
+  BOOST_CHECK(db.find_directory("/root/a") == fsdb::Directory());
+  BOOST_CHECK(db.find_directory("/root/b") != fsdb::Directory());
+}
+
+BOOST_AUTO_TEST_CASE(file_and_directory_kind_replacements) {
+  using Type = fission_daemon::ChangeRecord::RecordChangeType;
+  using fission::ui::apply_change;
+  using fission::ui::DatabaseChange;
+  fsdb::Database db(
+      fsdb::DatabaseCreationInfo()
+          .track_name_ordinal(true)
+          .include_file_size(true)
+          .include_directory_modified(true));
+
+  // Create directory /root/entry with a child, then replace it with a file.
+  fission_daemon::ChangeRecord create_child;
+  create_child.change_type = Type::Create;
+  create_child.path = "/root/entry/child.txt";
+  create_child.size = 10;
+  apply_change(db, create_child);
+  BOOST_REQUIRE(db.find_directory("/root/entry") != fsdb::Directory());
+  BOOST_CHECK_EQUAL(db.file_count(), 1u);
+
+  fission_daemon::ChangeRecord file_replaces_dir;
+  file_replaces_dir.change_type = Type::Create;
+  file_replaces_dir.path = "/root/entry";
+  file_replaces_dir.size = 42;
+  BOOST_TEST(apply_change(db, file_replaces_dir) == DatabaseChange::Changed);
+  BOOST_CHECK(db.find_directory("/root/entry") == fsdb::Directory());
+  BOOST_REQUIRE(db.find_file("/root/entry") != fsdb::File());
+  BOOST_CHECK_EQUAL(db.file_count(), 1u);
+
+  // Now replace that file with a directory (with timestamps) by creating a
+  // directory at the same path.
+  fission_daemon::ChangeRecord dir_replaces_file;
+  dir_replaces_file.change_type = Type::Create;
+  dir_replaces_file.is_directory = true;
+  dir_replaces_file.path = "/root/entry";
+  dir_replaces_file.modified_date = 5000;
+  BOOST_TEST(apply_change(db, dir_replaces_file) == DatabaseChange::Changed);
+  BOOST_CHECK(db.find_file("/root/entry") == fsdb::File());
+  fsdb::Directory const entry_dir = db.find_directory("/root/entry");
+  BOOST_REQUIRE(entry_dir != fsdb::Directory());
+  BOOST_CHECK_EQUAL(entry_dir.modified(db), 5000);
+  BOOST_CHECK_EQUAL(db.file_count(), 0u);
+
+  // Delete with the wrong is_directory flag still removes the record.
+  fission_daemon::ChangeRecord wrong_kind_delete;
+  wrong_kind_delete.change_type = Type::Delete;
+  wrong_kind_delete.is_directory = false;
+  wrong_kind_delete.path = "/root/entry";
+  BOOST_TEST(apply_change(db, wrong_kind_delete) == DatabaseChange::Changed);
+  BOOST_CHECK(db.find_record("/root/entry") == fsdb::Record());
+}
+
+BOOST_AUTO_TEST_CASE(directory_relocate_with_intermediate_collisions_and_self_move) {
+  using Type = fission_daemon::ChangeRecord::RecordChangeType;
+  using fission::ui::apply_change;
+  using fission::ui::DatabaseChange;
+  fsdb::Database db(fsdb::DatabaseCreationInfo().track_name_ordinal(true));
+
+  // Set up /a/foo/inner.txt, /a/bar, and /b/foo so both intermediate paths
+  // exist when renaming /a/foo -> /b/bar.
+  fission_daemon::ChangeRecord c1;
+  c1.change_type = Type::Create;
+  c1.path = "/a/foo/inner.txt";
+  apply_change(db, c1);
+
+  fission_daemon::ChangeRecord c2;
+  c2.change_type = Type::Create;
+  c2.is_directory = true;
+  c2.path = "/a/bar";
+  apply_change(db, c2);
+
+  fission_daemon::ChangeRecord c3;
+  c3.change_type = Type::Create;
+  c3.is_directory = true;
+  c3.path = "/b/foo";
+  apply_change(db, c3);
+
+  fission_daemon::ChangeRecord relocate;
+  relocate.change_type = Type::Rename;
+  relocate.is_directory = true;
+  relocate.old_path = "/a/foo";
+  relocate.path = "/b/bar";
+  BOOST_TEST(apply_change(db, relocate) == DatabaseChange::Changed);
+  BOOST_CHECK(db.find_directory("/a/foo") == fsdb::Directory());
+  BOOST_CHECK(db.find_directory("/b/bar") != fsdb::Directory());
+  BOOST_CHECK(db.find_file("/b/bar/inner.txt") != fsdb::File());
+  BOOST_CHECK(db.find_directory("/a/bar") != fsdb::Directory());
+  BOOST_CHECK(db.find_directory("/b/foo") != fsdb::Directory());
+
+  // Moving a directory into itself is ignored rather than asserting/cycling.
+  fission_daemon::ChangeRecord self_move;
+  self_move.change_type = Type::Rename;
+  self_move.is_directory = true;
+  self_move.old_path = "/b/bar";
+  self_move.path = "/b/bar/sub";
+  apply_change(db, self_move);
+  BOOST_CHECK(db.find_directory("/b/bar") != fsdb::Directory());
+  BOOST_CHECK(db.find_file("/b/bar/inner.txt") != fsdb::File());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

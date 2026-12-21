@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "absl/log/log.h"
+#include "fsdb/Algorithm.hpp"
 #include "fsdb/BulkRecordAdder.hpp"
 #include "fsdb/HandleMap.hpp"
 #include "fsdb/Path.hpp"
@@ -53,6 +54,18 @@ fsdb::RecordProperties new_directory_properties(
   return props;
 }
 
+void remove_record(fsdb::Database& db, fsdb::Record rec) {
+  if(rec.is_directory()) {
+    fsdb::Directory const dir = rec.as_directory();
+    if(dir != db.root()) {
+      db.remove_tree(dir);
+    }
+  }
+  else {
+    db.remove(rec.as_file());
+  }
+}
+
 fsdb::Directory ensure_directory(fsdb::Database& db, fsdb::PathView path) {
   // In fsdb's format, so a Windows drive's root is stored as C:/.
   fsdb::Path clean_path = path.generic_string();
@@ -68,12 +81,11 @@ fsdb::Directory ensure_directory(fsdb::Database& db, fsdb::PathView path) {
   // the path below it.
   fsdb::PathView ancestor_path = clean_path;
   fsdb::Directory ancestor = db.find_directory(ancestor_path);
-  while(ancestor == fsdb::Directory() &&
-        ancestor_path != ancestor_path.root_path()) {
+  while(!ancestor && ancestor_path != ancestor_path.root_path()) {
     ancestor_path.remove_filename();
     ancestor = db.find_directory(ancestor_path);
   }
-  if(ancestor == fsdb::Directory()) {
+  if(!ancestor) {
     ancestor = db.root();
     ancestor_path = fsdb::PathView();
   }
@@ -83,8 +95,18 @@ fsdb::Directory ensure_directory(fsdb::Database& db, fsdb::PathView path) {
   }
 
   auto const diff = std::ranges::mismatch(clean_path, ancestor_path);
+  fsdb::Path current_path(ancestor_path.string());
 
   for(auto i = diff.in1; i != clean_path.end(); ++i) {
+    current_path /= *i;
+    // A stale file may occupy this path if a file was replaced by a directory
+    // in a coalesced event window.
+    if(fsdb::Record const conflict = db.find_record(current_path);
+       conflict && !conflict.is_directory()) {
+      VLOG(1) << "  Removing file replaced by directory \""
+              << current_path.string() << "\"";
+      db.remove(conflict.as_file());
+    }
     VLOG(1) << "  Adding directory \"" << i->string_view() << "\" under \""
             << clean_path.string() << "\"";
     ancestor = db.add_directory(
@@ -262,7 +284,7 @@ void add_scanned_contents(
     DirectoryScan const& scan) {
   auto const& contents = scan.contents();
   fsdb::Directory const source = contents.find_directory(scan.path());
-  if(source == fsdb::Directory()) {
+  if(!source) {
     return;
   }
 
@@ -300,15 +322,15 @@ void add_scanned_contents(
 }
 
 // Makes sure a directory exists and, if it didn't, reads its contents.
-void ensure_scanned_directory(
+fsdb::Directory ensure_scanned_directory(
     fsdb::Database& db,
     fsdb::PathView path,
     DirectoryScan const* scan,
     DirectoryReader const& reader) {
-  bool const known = db.find_directory(path) != fsdb::Directory();
+  bool const known = static_cast<bool>(db.find_directory(path));
   fsdb::Directory const dir = ensure_directory(db, path);
   if(known) {
-    return;
+    return dir;
   }
   if(scan && scan->path() == path) {
     add_scanned_contents(db, dir, *scan);
@@ -318,6 +340,48 @@ void ensure_scanned_directory(
     DirectoryScan own(fsdb::Path(path.string()), scan_columns(db));
     own.run(reader);
     add_scanned_contents(db, dir, own);
+  }
+  return dir;
+}
+
+// Moves and renames a directory when both its parent and name change,
+// avoiding transient collisions with existing records at intermediate paths.
+void relocate_directory(
+    fsdb::Database& db,
+    fsdb::Directory dir,
+    fsdb::Path const& old_path,
+    fsdb::Path const& new_path,
+    fsdb::Directory new_parent,
+    fsdb::StringView new_name) {
+  fsdb::Path const intermediate = new_path.parent_path() / dir.name(db);
+  if(!db.find_record(intermediate)) {
+    VLOG(1) << "  Moving directory to \"" << new_path.parent_path().string()
+            << "\"";
+    db.move(dir, new_parent);
+    VLOG(1) << "  Renaming directory to \"" << new_name << "\"";
+    db.rename(dir, new_name);
+    return;
+  }
+  fsdb::Path const alt = old_path.parent_path() / new_name;
+  if(!db.find_record(alt)) {
+    VLOG(1) << "  Renaming directory to \"" << new_name << "\"";
+    db.rename(dir, new_name);
+    VLOG(1) << "  Moving directory to \"" << new_path.parent_path().string()
+            << "\"";
+    db.move(dir, new_parent);
+    return;
+  }
+  // Both intermediate paths exist; stage through a unique temporary name so
+  // descendants stay attached without violating path uniqueness.
+  for(std::size_t n = 0;; ++n) {
+    std::string const tmp_name = ".fission-relocate-" + std::to_string(n);
+    if(!db.find_record(old_path.parent_path() / tmp_name) &&
+       !db.find_record(new_path.parent_path() / tmp_name)) {
+      db.rename(dir, tmp_name);
+      db.move(dir, new_parent);
+      db.rename(dir, new_name);
+      return;
+    }
   }
 }
 
@@ -338,7 +402,7 @@ std::optional<DirectoryScan> DirectoryScan::prepare(
 
   // These match the cases where apply_change reads a directory.
   auto const unknown = [&db](std::string const& path) {
-    return db.find_directory(path) == fsdb::Directory();
+    return !db.find_directory(path);
   };
   bool needed = false;
   switch(change.change_type) {
@@ -403,14 +467,27 @@ DatabaseChange apply_change(
   switch(change.change_type) {
     case ChangeRecord::RecordChangeType::Create: {
       if(change.is_directory) {
-        ensure_scanned_directory(db, change.path, scan, reader);
+        fsdb::Directory const dir =
+            ensure_scanned_directory(db, change.path, scan, reader);
+        if(dir != db.root() &&
+           update_directory(db, dir, change) == DatabaseChange::Changed) {
+          result = DatabaseChange::Changed;
+        }
       }
       else {
-        fsdb::Path const file_path(change.path);
-        fsdb::Directory const parent = ensure_directory(db, file_path.parent_path());
-        // Events are coalesced, so a create can be for a file we already know.
-        fsdb::File const existing = db.find_file(change.path);
-        if(existing == fsdb::File()) {
+        // Events are coalesced, so a create can be for a file we already know,
+        // or a file replacing a stale directory at the same path.
+        fsdb::Record const existing = db.find_record(change.path);
+        if(existing.is_directory()) {
+          VLOG(1) << "  Removing directory replaced by file \"" << change.path
+                  << "\"";
+          remove_record(db, existing);
+        }
+        if(!existing || existing.is_directory()) {
+          fsdb::Path const file_path(change.path);
+          fsdb::Directory const parent = ensure_directory(
+              db,
+              file_path.parent_path());
           fsdb::RecordProperties props =
               file_properties(db, file_path.filename().string_view(), change);
           VLOG(1) << "  Adding file \"" << change.path << "\"";
@@ -418,39 +495,28 @@ DatabaseChange apply_change(
         }
         else {
           VLOG(1) << "  File already exists, updating it";
-          result = update_file(db, existing, change);
+          result = update_file(db, existing.as_file(), change);
         }
       }
       break;
     }
     case ChangeRecord::RecordChangeType::Delete: {
-      if(change.is_directory) {
-        VLOG(1) << "  Removing directory and its contents \"" << change.path
-                << "\"";
-        fsdb::Directory const dir = db.find_directory(change.path);
-        if(dir != fsdb::Directory() && dir != db.root()) {
-          db.remove_tree(dir);
-        }
-        else {
-          VLOG(1) << "  Directory not found or is the root, nothing to remove";
-        }
+      fsdb::Record const existing = db.find_record(change.path);
+      if(existing && existing != db.root()) {
+        VLOG(1) << "  Removing "
+                << (existing.is_directory() ? "directory" : "file") << " \""
+                << change.path << "\"";
+        remove_record(db, existing);
       }
       else {
-        fsdb::File const file = db.find_file(change.path);
-        if(file != fsdb::File()) {
-          VLOG(1) << "  Removing file \"" << change.path << "\"";
-          db.remove(file);
-        }
-        else {
-          VLOG(1) << "  File not found, nothing to remove";
-        }
+        VLOG(1) << "  Record not found or is the root, nothing to remove";
       }
       break;
     }
     case ChangeRecord::RecordChangeType::Modify: {
       if(change.is_directory) {
         fsdb::Directory const dir = db.find_directory(change.path);
-        if(dir == fsdb::Directory()) {
+        if(!dir) {
           VLOG(1) << "  Directory not found, nothing to update";
         }
         else {
@@ -459,7 +525,7 @@ DatabaseChange apply_change(
       }
       else {
         fsdb::File const file = db.find_file(change.path);
-        if(file == fsdb::File()) {
+        if(!file) {
           VLOG(1) << "  File not found, nothing to update";
         }
         else {
@@ -471,56 +537,159 @@ DatabaseChange apply_change(
     case ChangeRecord::RecordChangeType::Rename: {
       if(change.is_directory) {
         fsdb::Directory const dir = db.find_directory(change.old_path);
-        if(dir != fsdb::Directory()) {
+        if(dir && dir != db.root()) {
+          fsdb::Record const existing = db.find_record(change.path);
+          if(existing && existing != dir) {
+            if(existing.is_directory() &&
+               (existing.as_directory() == db.root() ||
+                fsdb::is_ancestor_of(db, existing.as_directory(), dir))) {
+              LOG(WARNING) << "Ignoring directory rename \"" << change.old_path
+                           << "\" -> \"" << change.path
+                           << "\" onto an ancestor directory";
+              break;
+            }
+            VLOG(1) << "  Removing replaced record \"" << change.path << "\"";
+            remove_record(db, existing);
+          }
           fsdb::Path const new_path(change.path);
           fsdb::Directory const new_parent = ensure_directory(
               db,
               new_path.parent_path());
-          if(new_parent != dir.parent(db)) {
+          if(new_parent == dir || fsdb::is_ancestor_of(db, dir, new_parent)) {
+            LOG(WARNING) << "Ignoring directory rename \"" << change.old_path
+                         << "\" -> \"" << change.path
+                         << "\" into itself or a descendant";
+            break;
+          }
+          fsdb::StringView const new_name = new_path.filename().string_view();
+          bool const parent_changed = new_parent != dir.parent(db);
+          bool const name_changed = new_name != dir.name(db);
+          if(parent_changed && name_changed) {
+            relocate_directory(
+                db,
+                dir,
+                fsdb::Path(change.old_path),
+                new_path,
+                new_parent,
+                new_name);
+            result = DatabaseChange::Changed;
+          }
+          else if(parent_changed) {
             VLOG(1) << "  Moving directory to \""
                     << new_path.parent_path().string() << "\"";
             db.move(dir, new_parent);
             result = DatabaseChange::Changed;
           }
-          if(new_path.filename().string_view() != dir.name(db)) {
-            VLOG(1) << "  Renaming directory to \""
-                    << new_path.filename().string_view() << "\"";
-            db.rename(dir, new_path.filename().string_view());
+          else if(name_changed) {
+            VLOG(1) << "  Renaming directory to \"" << new_name << "\"";
+            db.rename(dir, new_name);
+            result = DatabaseChange::Changed;
+          }
+          if(update_directory(db, dir, change) == DatabaseChange::Changed) {
             result = DatabaseChange::Changed;
           }
         }
         else {
           VLOG(1) << "  Old directory not found, ensuring the new one exists";
-          ensure_scanned_directory(db, change.path, scan, reader);
+          fsdb::Directory const created =
+              ensure_scanned_directory(db, change.path, scan, reader);
+          if(created != db.root() &&
+             update_directory(db, created, change) == DatabaseChange::Changed) {
+            result = DatabaseChange::Changed;
+          }
         }
       }
       else {
         fsdb::File const file = db.find_file(change.old_path);
-        if(file != fsdb::File()) {
+        if(file) {
+          fsdb::Record const existing = db.find_record(change.path);
+          if(existing && existing != file) {
+            if(existing.is_directory() &&
+               (existing.as_directory() == db.root() ||
+                fsdb::is_ancestor_of(db, existing.as_directory(), file))) {
+              LOG(WARNING) << "Ignoring file rename \"" << change.old_path
+                           << "\" -> \"" << change.path
+                           << "\" onto an ancestor directory";
+              break;
+            }
+            VLOG(1) << "  Removing replaced record \"" << change.path << "\"";
+            remove_record(db, existing);
+          }
           fsdb::Path const new_path(change.path);
           fsdb::Directory const new_parent = ensure_directory(
               db,
               new_path.parent_path());
-          if(new_parent != file.parent(db)) {
+          fsdb::StringView const new_name = new_path.filename().string_view();
+          bool const parent_changed = new_parent != file.parent(db);
+          bool const name_changed = new_name != file.name(db);
+          if(parent_changed && name_changed) {
+            // Avoid a transient path collision if another record already has
+            // the intermediate (new_parent, old_name) path.
+            fsdb::Path const intermediate = new_path.parent_path() / file.name(db);
+            if(!db.find_record(intermediate)) {
+              VLOG(1) << "  Moving file to \""
+                      << new_path.parent_path().string() << "\"";
+              db.move(file, new_parent);
+              VLOG(1) << "  Renaming file to \"" << new_name << "\"";
+              db.rename(file, new_name);
+            }
+            else {
+              fsdb::Path const alt = fsdb::Path(change.old_path).parent_path() / new_name;
+              if(!db.find_record(alt)) {
+                VLOG(1) << "  Renaming file to \"" << new_name << "\"";
+                db.rename(file, new_name);
+                VLOG(1) << "  Moving file to \""
+                        << new_path.parent_path().string() << "\"";
+                db.move(file, new_parent);
+              }
+              else {
+                // Both intermediate paths exist; replace in place.
+                fsdb::RecordProperties props = file_properties(db, new_name, change);
+                db.remove(file);
+                db.add_file(new_parent, props);
+                result = DatabaseChange::Changed;
+                break;
+              }
+            }
+            result = DatabaseChange::Changed;
+          }
+          else if(parent_changed) {
             VLOG(1) << "  Moving file to \"" << new_path.parent_path().string()
                     << "\"";
             db.move(file, new_parent);
             result = DatabaseChange::Changed;
           }
-          if(new_path.filename().string_view() != file.name(db)) {
-            VLOG(1) << "  Renaming file to \""
-                    << new_path.filename().string_view() << "\"";
-            db.rename(file, new_path.filename().string_view());
+          else if(name_changed) {
+            VLOG(1) << "  Renaming file to \"" << new_name << "\"";
+            db.rename(file, new_name);
+            result = DatabaseChange::Changed;
+          }
+          if(update_file(db, file, change) == DatabaseChange::Changed) {
             result = DatabaseChange::Changed;
           }
         }
         else {
-          fsdb::Path const new_path(change.path);
-          fsdb::Directory parent = ensure_directory(db, new_path.parent_path());
-          fsdb::RecordProperties props =
-              file_properties(db, new_path.filename().string_view(), change);
-          VLOG(1) << "  Old file not found, adding \"" << change.path << "\"";
-          db.add_file(parent, props);
+          fsdb::Record const existing = db.find_record(change.path);
+          if(existing.is_directory()) {
+            VLOG(1) << "  Removing directory replaced by file \"" << change.path
+                    << "\"";
+            remove_record(db, existing);
+          }
+          if(!existing || existing.is_directory()) {
+            fsdb::Path const new_path(change.path);
+            fsdb::Directory const parent = ensure_directory(
+                db,
+                new_path.parent_path());
+            fsdb::RecordProperties props =
+                file_properties(db, new_path.filename().string_view(), change);
+            VLOG(1) << "  Old file not found, adding \"" << change.path << "\"";
+            db.add_file(parent, props);
+          }
+          else {
+            VLOG(1) << "  Old file not found, updating existing \""
+                    << change.path << "\"";
+            result = update_file(db, existing.as_file(), change);
+          }
         }
       }
       break;

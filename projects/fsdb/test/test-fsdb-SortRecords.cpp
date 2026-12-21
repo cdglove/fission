@@ -185,9 +185,13 @@ BOOST_AUTO_TEST_CASE(sort_records_by_size_without_directory_sizes) {
   info.include_file_size(true).include_directory_size(false);
   fsdb::Database db(info);
   for(int d = 0; d < 20; ++d) {
-    auto dir = db.add_directory(db.root(), fsdb::RecordProperties("d"));
+    std::string const dir_name = "d" + std::to_string(d);
+    auto dir = db.add_directory(db.root(), fsdb::RecordProperties(dir_name));
     for(int f = 0; f < 20; ++f) {
-      db.add_file(dir, fsdb::RecordProperties("f").size((d + f) % 4));
+      std::string const file_name = "f" + std::to_string(f);
+      db.add_file(
+          dir,
+          fsdb::RecordProperties(file_name).size((d + f) % 4));
     }
   }
   auto records = shuffled_records(db);
