@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <ios>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -294,6 +295,7 @@ bool parse_fid_info(
     ParsedFid& out) {
   if(header->len < sizeof(struct fanotify_event_info_fid) +
                        sizeof(struct file_handle)) {
+    LOG_FIRST_N(WARNING, 10) << "fanotify info record too short: " << header->len;
     return false;
   }
   auto const* fid =
@@ -302,6 +304,8 @@ bool parse_fid_info(
   char const* handle_data = reinterpret_cast<char const*>(fh->f_handle);
   char const* name_start = handle_data + fh->handle_bytes;
   if(name_start > record_end) {
+    LOG_FIRST_N(WARNING, 10)
+        << "fanotify handle_bytes out of bounds: " << fh->handle_bytes;
     return false;
   }
 
@@ -607,7 +611,7 @@ class FsChangeReader::Impl {
         continue;
       }
 
-      UniqueFd mount_fd(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_PATH | O_CLOEXEC));
+      UniqueFd mount_fd(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
       if(!mount_fd) {
         LOG(WARNING) << "Failed to open mount path " << path << " ("
                      << std::error_code(errno, std::generic_category()).message()
@@ -658,9 +662,11 @@ class FsChangeReader::Impl {
 
       std::scoped_lock const lock(mutex_);
       if(!dev_to_fs_.contains(st.st_dev)) {
-        VLOG(1) << "Watching filesystem at " << path << " (dev "
-                << major(st.st_dev) << ":" << minor(st.st_dev) << ", history "
-                << watched->history_id << ")";
+        LOG(INFO) << "Watching filesystem at " << path << " (dev "
+                  << major(st.st_dev) << ":" << minor(st.st_dev) << ", fsid "
+                  << std::hex << static_cast<std::uint32_t>(watched->fsid.v0)
+                  << ":" << static_cast<std::uint32_t>(watched->fsid.v1)
+                  << std::dec << ", history " << watched->history_id << ")";
         fsid_to_fs_[watched->fsid] = watched;
         dev_to_fs_[st.st_dev] = std::move(watched);
       }
@@ -706,6 +712,10 @@ class FsChangeReader::Impl {
       std::scoped_lock const lock(mutex_);
       auto it = fsid_to_fs_.find(fid.fsid);
       if(it == fsid_to_fs_.end()) {
+        LOG_FIRST_N(WARNING, 10)
+            << "fanotify event for unknown fsid " << std::hex
+            << static_cast<std::uint32_t>(fid.fsid.v0) << ":"
+            << static_cast<std::uint32_t>(fid.fsid.v1) << std::dec;
         return {};
       }
       mount_fd = it->second->mount_fd.fd;
@@ -721,6 +731,8 @@ class FsChangeReader::Impl {
     alignas(struct file_handle) std::array<char, sizeof(struct file_handle) + MAX_HANDLE_SZ>
         fh_buf{};
     if(fid.handle_bytes.size() > MAX_HANDLE_SZ) {
+      LOG_FIRST_N(WARNING, 10)
+          << "fanotify file_handle too large: " << fid.handle_bytes.size();
       return {};
     }
     auto* fh = reinterpret_cast<struct file_handle*>(fh_buf.data());
@@ -748,6 +760,16 @@ class FsChangeReader::Impl {
         }
         return resolved;
       }
+      LOG_FIRST_N(WARNING, 10)
+          << "readlink(" << proc_path.data() << ") failed ("
+          << std::error_code(errno, std::generic_category()).message() << ")";
+    }
+    else if(errno != ESTALE) {
+      LOG_FIRST_N(WARNING, 10)
+          << "open_by_handle_at failed ("
+          << std::error_code(errno, std::generic_category()).message()
+          << ", handle_bytes=" << fh->handle_bytes
+          << ", handle_type=" << fh->handle_type << ")";
     }
 
     // Parent directory was already deleted (ESTALE); fall back to cached path.
