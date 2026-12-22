@@ -31,8 +31,9 @@ Fission is in early development.
   changes through the USN change journal, so the index stays current. Other
   file systems are scanned by walking directories. See
   [projects/ntfs](projects/ntfs/README.md).
-- **Linux** builds and scans drives, but doesn't track changes yet, so the index
-  is only as current as the last scan.
+- **Linux** scans drives by walking directories and tracks live changes through
+  `fanotify` while `fission-daemon` is running (changes made while the daemon is
+  stopped require a rescan).
 
 Searches can be plain text or regular expressions.
 
